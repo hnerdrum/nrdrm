@@ -295,6 +295,7 @@ mod tests {
                 "set_goal",
                 "set_phase",
                 "set_profile",
+                "training_summary",
                 "update_preset",
                 "update_session",
                 "week",
@@ -1242,6 +1243,30 @@ mod tests {
             before
         };
         tool(&app, 77, "set_profile", json!({ "text": restore })).await;
+    }
+
+    #[tokio::test]
+    async fn the_summary_reads_week_by_week() {
+        let app = app();
+        let read = tool(&app, 80, "training_summary", json!({ "weeks": 2 })).await;
+        let summary = &read["result"]["structuredContent"];
+        let weeks = summary["weeks"].as_array().unwrap();
+        assert_eq!(weeks.len(), 2);
+        assert_eq!(weeks[0]["week"], "2026-W44");
+        assert_eq!(weeks[1]["week"], "2026-W45");
+        assert_eq!(weeks[1]["partial"], true);
+        let text = summary["text"].as_str().unwrap();
+        assert!(
+            text.contains("\n2 weeks from 2026-10-26 to 2026-11-08. Over the full week: "),
+            "{text}"
+        );
+        assert!(text.contains("\n2026-W45  "), "{text}");
+        assert!(text.contains("(so far)"), "{text}");
+
+        assert_eq!(
+            tool_error(&app, 81, "training_summary", json!({ "weeks": 0 })).await,
+            "Weeks is a whole number from 1 to 52"
+        );
     }
 
     async fn soft_deleted(pool: &deadpool_diesel::postgres::Pool, id: Uuid) -> bool {

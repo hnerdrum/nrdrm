@@ -62,6 +62,10 @@ _Avoid_: target (that is the time inside a goal), race, objective
 A dated part of the training towards a goal (base, build, race-specific, taper), with weekly targets for hours and for the share of hard sessions, and a focus in words. Phases of one goal do not overlap and end on or before the event.
 _Avoid_: block (that is part of a session body), period, cycle, plan, week
 
+**Summary**:
+Weeks of training reduced to numbers by the server: hours by sport, load, sessions by effort band, the longest session, each week against the phase that covers most of it, and averages over full weeks. The coach reads it rather than adding up sessions.
+_Avoid_: report, analysis, stats
+
 **Athlete profile**:
 One text the owner and the coach keep about the owner: injuries, available days, equipment, technique, what has worked. Durable facts only; dated decisions go in the journal.
 _Avoid_: bio, settings, memory

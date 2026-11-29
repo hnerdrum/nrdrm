@@ -6,4 +6,5 @@ pub mod phase;
 pub mod preset;
 pub mod session;
 pub mod source;
+pub mod summary;
 pub mod week;

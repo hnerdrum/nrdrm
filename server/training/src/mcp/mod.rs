@@ -10,6 +10,7 @@ pub(crate) mod http;
 mod input;
 mod journal;
 mod render;
+mod summary;
 mod tools;
 
 pub use convert::{
