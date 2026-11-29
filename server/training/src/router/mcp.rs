@@ -277,6 +277,7 @@ mod tests {
                 "create_preset",
                 "delete_preset",
                 "delete_session",
+                "get_goal",
                 "latest_session",
                 "list_presets",
                 "log_preset",
@@ -286,6 +287,7 @@ mod tests {
                 "log_strength",
                 "rate_session",
                 "save_session_as_preset",
+                "set_goal",
                 "update_preset",
                 "update_session",
                 "week",
@@ -1005,6 +1007,70 @@ mod tests {
             Uuid::parse_str(strength["id"].as_str().unwrap()).unwrap(),
         )
         .await;
+    }
+
+    #[tokio::test]
+    async fn a_goal_is_set_read_and_changed() {
+        let app = app();
+        let created = tool(
+            &app,
+            60,
+            "set_goal",
+            json!({
+                "name": "Birkebeinerrennet test",
+                "event_date": "2026-11-09",
+                "sport": "ski",
+                "distance_km": 54,
+                "target": "3:45:00",
+                "note": "The mark was 3:45–4:00 lately."
+            }),
+        )
+        .await;
+        let goal = &created["result"]["structuredContent"];
+        assert_eq!(goal["target"], "3:45:00");
+        assert_eq!(goal["target_pace"], "4:10 /km");
+        assert_eq!(goal["days_to_go"], 1);
+        let id = goal["id"].as_str().unwrap().to_string();
+
+        let read = tool(&app, 61, "get_goal", json!({})).await;
+        let read = &read["result"]["structuredContent"];
+        assert_eq!(read["goal"]["id"], id);
+        assert_eq!(
+            read["text"],
+            "Birkebeinerrennet test, ski, 54 km on 2026-11-09, target 3:45:00 (4:10 /km), 1 day to go. Note: \"The mark was 3:45–4:00 lately.\""
+        );
+
+        let changed = tool(
+            &app,
+            62,
+            "set_goal",
+            json!({ "id": id, "target": "3:50", "note": "" }),
+        )
+        .await;
+        let changed = &changed["result"]["structuredContent"];
+        assert_eq!(changed["target"], "3:50:00");
+        assert_eq!(changed["kilometres"], 54.0);
+        assert!(changed.get("note").is_none(), "{changed}");
+
+        assert_eq!(
+            tool_error(&app, 63, "set_goal", json!({ "name": "Half" })).await,
+            "A new goal needs a name, event_date, sport, distance_km and target"
+        );
+        assert_eq!(
+            tool_error(&app, 64, "set_goal", json!({ "id": id, "target": "fast" })).await,
+            "A target time is h:mm:ss or h:mm, such as 3:45:00"
+        );
+
+        let (status, _, _) = send(
+            &app,
+            "DELETE",
+            &format!("/api/goals/{id}"),
+            None,
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
     }
 
     async fn soft_deleted(pool: &deadpool_diesel::postgres::Pool, id: Uuid) -> bool {

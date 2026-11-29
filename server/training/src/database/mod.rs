@@ -1,4 +1,5 @@
 pub mod connection;
+pub mod goal;
 pub mod preset;
 pub mod schema;
 pub mod session;

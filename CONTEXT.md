@@ -53,3 +53,7 @@ _Avoid_: RPE (fine in conversation; the code says effort), intensity, feel
 **Load**:
 Effort × minutes of a session. Computed, never stored. A session with no effort, or no time (strength), has no load.
 _Avoid_: TSS, training load (that is a Garmin number we don't have), stress
+
+**Goal**:
+An event the owner trains for: a name, a date, a sport (run, ride or ski), a distance and a target time, with a note on where the target came from. "The goal" is the one with the nearest event on or after today.
+_Avoid_: target (that is the time inside a goal), race, objective

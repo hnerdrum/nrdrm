@@ -1,5 +1,5 @@
-//! The fifteen tools an agent calls on the training log: nine for sessions
-//! and six for presets.
+//! The tools an agent calls on the training log: nine for sessions and six
+//! for presets here, and two for the goal in `goals.rs`.
 
 use std::sync::Arc;
 
@@ -32,8 +32,8 @@ use super::render::{render, render_preset, RenderedPreset, RenderedSession};
 
 #[derive(Clone)]
 pub(crate) struct TrainingTools {
-    db: Pool,
-    clock: Arc<dyn Clock>,
+    pub(super) db: Pool,
+    pub(super) clock: Arc<dyn Clock>,
     tool_router: ToolRouter<Self>,
 }
 
@@ -42,7 +42,7 @@ impl TrainingTools {
         Self {
             db,
             clock,
-            tool_router: Self::tool_router(),
+            tool_router: Self::tool_router() + Self::goal_router(),
         }
     }
 
@@ -483,7 +483,7 @@ struct Latest {
     text: String,
 }
 
-fn sport(name: SportName) -> Sport {
+pub(super) fn sport(name: SportName) -> Sport {
     match name {
         SportName::Run => Sport::Run,
         SportName::Ride => Sport::Ride,

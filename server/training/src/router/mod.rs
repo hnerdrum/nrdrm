@@ -1,3 +1,4 @@
+mod goals;
 pub mod main;
 mod mcp;
 mod presets;
