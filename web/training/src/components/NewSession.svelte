@@ -9,12 +9,15 @@
     latestSession,
     sessionsQueryKey,
     updateSession,
+    type Feel,
     type LoggedSession,
   } from "../api/sessions";
   import { formatDay } from "../dates";
   import { exercisesOf, type SessionBody } from "../domain";
   import { sportLabel } from "../format";
   import Button from "./Button.svelte";
+  import EffortPicker from "./EffortPicker.svelte";
+  import NoteField from "./NoteField.svelte";
   import PresetPicker from "./PresetPicker.svelte";
   import SaveAsPreset from "./SaveAsPreset.svelte";
   import SessionBodyEditor from "./SessionBodyEditor.svelte";
@@ -37,6 +40,8 @@
   let presetSaver = $state<ReturnType<typeof SaveAsPreset>>();
   let sport = $state<SessionBody["sport"]>(editing?.body.sport ?? "run");
   let date = $state(editing?.onDate ?? untrack(() => today));
+  let effort = $state<number | null>(editing?.effort ?? null);
+  let note = $state(editing?.note ?? "");
   let prefilledFrom = $state<string | null>(null);
   let picked = $state<Preset | null>(null);
   let error = $state("");
@@ -56,10 +61,10 @@
   }));
 
   const save = createMutation(() => ({
-    mutationFn: (input: { onDate: string; body: SessionBody }) =>
+    mutationFn: (input: { onDate: string; body: SessionBody; feel: Feel }) =>
       editing
-        ? updateSession(editing.id, input.onDate, input.body)
-        : createSession(input.onDate, input.body),
+        ? updateSession(editing.id, input.onDate, input.body, input.feel)
+        : createSession(input.onDate, input.body, input.feel),
     onSuccess: (_saved, input) => onsaved(input.onDate),
   }));
 
@@ -178,7 +183,14 @@
       return;
     }
 
-    save.mutate({ onDate: date, body });
+    const feel: Feel = {};
+    if (effort != null) {
+      feel.effort = effort;
+    }
+    if (note.trim() !== "") {
+      feel.note = note.trim();
+    }
+    save.mutate({ onDate: date, body, feel });
   }
 
   async function askDelete() {
@@ -246,6 +258,13 @@
       loadingExercises={waitingForLast}
       exercisesNote={loadError}
       {prefilledFrom}
+    />
+    <EffortPicker bind:effort />
+    <NoteField
+      id="session-note"
+      label="Note"
+      placeholder="How did it go?"
+      bind:value={note}
     />
     {#if editing}
       {#if !confirming}

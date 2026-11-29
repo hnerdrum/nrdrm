@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { formatDay } from "../dates";
+  import { addDays, formatDay } from "../dates";
   import { sessionDuration, sessionMain, sportLabel } from "../format";
   import type { LoggedSession } from "../api/sessions";
 
@@ -13,6 +13,11 @@
 
   const main = $derived(sessionMain(session.body));
   const duration = $derived(sessionDuration(session.body));
+  /** A session from the last week with no effort yet, likely imported from
+   * the watch. */
+  const unrated = $derived(
+    session.effort == null && session.onDate <= today && session.onDate > addDays(today, -7),
+  );
 </script>
 
 <button
@@ -30,6 +35,16 @@
     class="col-start-1 row-start-2 flex items-center gap-3 text-xl font-medium tracking-tight wide:col-start-2 wide:row-start-1"
   >
     {sportLabel(session.body.sport)}
+    {#if session.effort != null}
+      <span class="font-mono text-base font-normal text-muted tabular-nums" title="Effort">
+        {session.effort}/10
+      </span>
+    {:else if unrated}
+      <span class="rounded-full border border-edge px-2.5 text-sm font-normal text-muted">Rate</span>
+    {/if}
+    {#if session.note}
+      <span class="text-base font-normal text-muted" title={session.note} aria-label="Has a note">✎</span>
+    {/if}
   </span>
   <span
     class="col-start-2 row-start-2 text-right text-xl leading-[1.3] tabular-nums wide:col-start-3 wide:row-start-1 wide:text-left {main.plain

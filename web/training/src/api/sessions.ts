@@ -2,11 +2,17 @@ import type { SessionBody } from '../domain';
 
 import { request } from './client';
 
+/** How a session felt: effort 1–10 and a short note. */
+export type Feel = {
+  effort?: number;
+  note?: string;
+};
+
 export type LoggedSession = {
   id: string;
   onDate: string;
   body: SessionBody;
-};
+} & Feel;
 
 export const sessionsQueryKey = ['sessions'] as const;
 
@@ -29,21 +35,25 @@ export function latestSession(
 export async function createSession(
   onDate: string,
   body: SessionBody,
+  feel: Feel = {},
 ): Promise<void> {
   await request('/training/sessions', {
     method: 'POST',
-    body: { onDate, body },
+    body: { onDate, body, ...feel },
   });
 }
 
+/** Replaces the date, body, effort and note: an omitted effort or note is
+ * removed. */
 export async function updateSession(
   id: string,
   onDate: string,
   body: SessionBody,
+  feel: Feel = {},
 ): Promise<void> {
   await request(`/training/sessions/${id}`, {
     method: 'PUT',
-    body: { onDate, body },
+    body: { onDate, body, ...feel },
   });
 }
 
