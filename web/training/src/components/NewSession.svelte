@@ -8,6 +8,7 @@
     deleteSession,
     latestSession,
     sessionsQueryKey,
+    describeMeasures,
     updateSession,
     type Feel,
     type LoggedSession,
@@ -259,6 +260,9 @@
       exercisesNote={loadError}
       {prefilledFrom}
     />
+    {#if editing?.measures}
+      <p class="-mt-3 text-muted">From the watch: {describeMeasures(editing.measures)}</p>
+    {/if}
     <EffortPicker bind:effort />
     <NoteField
       id="session-note"

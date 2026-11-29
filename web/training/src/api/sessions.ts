@@ -8,11 +8,34 @@ export type Feel = {
   note?: string;
 };
 
+/** What the watch recorded for an imported session: beats per minute and
+ * metres climbed. */
+export type Measures = {
+  averageHeartRate?: number;
+  maxHeartRate?: number;
+  elevationGain?: number;
+};
+
 export type LoggedSession = {
   id: string;
   onDate: string;
   body: SessionBody;
+  measures?: Measures;
 } & Feel;
+
+export function describeMeasures(measures: Measures): string {
+  const parts: string[] = [];
+  if (measures.averageHeartRate != null) {
+    parts.push(`HR ${measures.averageHeartRate} avg`);
+  }
+  if (measures.maxHeartRate != null) {
+    parts.push(`${measures.maxHeartRate} max`);
+  }
+  if (measures.elevationGain != null) {
+    parts.push(`${measures.elevationGain} m climbing`);
+  }
+  return parts.join(' · ');
+}
 
 export const sessionsQueryKey = ['sessions'] as const;
 
