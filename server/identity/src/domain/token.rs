@@ -68,10 +68,9 @@ pub fn authorization_server_metadata(issuer: &str) -> Result<AuthorizationServer
             "client_credentials".to_string(),
         ],
         code_challenge_methods_supported: vec!["S256".to_string()],
-        token_endpoint_auth_methods_supported: vec![
-            "none".to_string(),
-            "client_secret_post".to_string(),
-        ],
+        // Registration only takes public clients with PKCE, so a client that
+        // read client_secret_post here would be turned away when it registers.
+        token_endpoint_auth_methods_supported: vec!["none".to_string()],
         issuer,
     })
 }
@@ -420,10 +419,7 @@ mod tests {
             vec!["authorization_code", "refresh_token", "client_credentials"]
         );
         assert_eq!(metadata.code_challenge_methods_supported, vec!["S256"]);
-        assert_eq!(
-            metadata.token_endpoint_auth_methods_supported,
-            vec!["none", "client_secret_post"]
-        );
+        assert_eq!(metadata.token_endpoint_auth_methods_supported, vec!["none"]);
     }
 
     #[test]
