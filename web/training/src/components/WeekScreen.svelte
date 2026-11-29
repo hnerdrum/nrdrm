@@ -27,6 +27,7 @@
     onsessions: () => void;
     onpresets: () => void;
     ongoal: () => void;
+    oncoach: () => void;
     onlogout: () => void;
   };
 
@@ -49,12 +50,13 @@
     onsessions,
     onpresets,
     ongoal,
+    oncoach,
     onlogout,
   }: Props = $props();
 </script>
 
 <div class="pb-[calc(6.75rem+env(safe-area-inset-bottom,0px))] wide:pb-12">
-  <WeekHeader {monday} {atCurrent} {loggingOut} {onprevious} {onnext} {onadd} {onpresets} {ongoal} {onlogout} />
+  <WeekHeader {monday} {atCurrent} {loggingOut} {onprevious} {onnext} {onadd} {onpresets} {ongoal} {oncoach} {onlogout} />
   {#if logoutError}
     <p class="mx-auto mt-6 max-w-272 font-medium" role="alert">{logoutError}</p>
   {/if}

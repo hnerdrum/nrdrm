@@ -12,6 +12,7 @@
     onadd: () => void;
     onpresets: () => void;
     ongoal: () => void;
+    oncoach: () => void;
     onlogout: () => void;
   };
 
@@ -24,6 +25,7 @@
     onadd,
     onpresets,
     ongoal,
+    oncoach,
     onlogout,
   }: Props = $props();
 
@@ -59,6 +61,7 @@
   <div class="-mx-3 flex justify-between [grid-area:out] wide:mx-0 wide:-mr-3">
     <nav class="flex" aria-label="Training">
       <Button variant="quiet" onclick={ongoal}>Goal</Button>
+      <Button variant="quiet" onclick={oncoach}>Coach</Button>
       <Button variant="quiet" onclick={onpresets}>Presets</Button>
     </nav>
     <Button variant="quiet" type="button" disabled={loggingOut} onclick={onlogout}>Log out</Button>
