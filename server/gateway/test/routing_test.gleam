@@ -158,9 +158,19 @@ pub fn gateway_json_requires_a_session_for_the_training_goal_test() {
   |> should.equal(401)
   status_with_gateway_json(testing.delete("/training/goals/abc", [], ""))
   |> should.equal(401)
+  status_with_gateway_json(testing.get("/training/goals/abc/phases", []))
+  |> should.equal(401)
+  status_with_gateway_json(testing.post("/training/goals/abc/phases", [], "{}"))
+  |> should.equal(401)
+  status_with_gateway_json(testing.put("/training/phases/abc", [], "{}"))
+  |> should.equal(401)
+  status_with_gateway_json(testing.delete("/training/phases/abc", [], ""))
+  |> should.equal(401)
 }
 
 pub fn gateway_json_requires_a_session_for_coach_memory_test() {
+  status_with_gateway_json(testing.get("/training/summary", []))
+  |> should.equal(401)
   status_with_gateway_json(testing.get("/training/profile", []))
   |> should.equal(401)
   status_with_gateway_json(testing.put("/training/profile", [], "{}"))
@@ -192,6 +202,8 @@ pub fn gateway_json_hides_everything_it_does_not_list_test() {
   status_with_gateway_json(testing.patch("/training/presets/abc", [], "{}"))
   |> should.equal(404)
   status_with_gateway_json(testing.get("/training/journal/abc", []))
+  |> should.equal(404)
+  status_with_gateway_json(testing.get("/training/phases/abc", []))
   |> should.equal(404)
 }
 
