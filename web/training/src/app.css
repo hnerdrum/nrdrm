@@ -63,7 +63,8 @@
 
 .week-header {
   grid-template-areas:
-    'brand out'
+    'brand brand'
+    'out out'
     'nav nav';
 }
 

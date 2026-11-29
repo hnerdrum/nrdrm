@@ -11,11 +11,21 @@
     onnext: () => void;
     onadd: () => void;
     onpresets: () => void;
+    ongoal: () => void;
     onlogout: () => void;
   };
 
-  let { monday, atCurrent, loggingOut, onprevious, onnext, onadd, onpresets, onlogout }: Props =
-    $props();
+  let {
+    monday,
+    atCurrent,
+    loggingOut,
+    onprevious,
+    onnext,
+    onadd,
+    onpresets,
+    ongoal,
+    onlogout,
+  }: Props = $props();
 
   const range = $derived(rangeParts(monday));
   const weekNumber = $derived(isoWeek(monday));
@@ -46,8 +56,11 @@
   <div class="hidden [grid-area:add] wide:block">
     <AddSessionButton onclick={onadd} />
   </div>
-  <div class="-mr-3 flex [grid-area:out]">
-    <Button variant="quiet" onclick={onpresets}>Presets</Button>
+  <div class="-mx-3 flex justify-between [grid-area:out] wide:mx-0 wide:-mr-3">
+    <nav class="flex" aria-label="Training">
+      <Button variant="quiet" onclick={ongoal}>Goal</Button>
+      <Button variant="quiet" onclick={onpresets}>Presets</Button>
+    </nav>
     <Button variant="quiet" type="button" disabled={loggingOut} onclick={onlogout}>Log out</Button>
   </div>
 </header>

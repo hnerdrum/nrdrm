@@ -7,13 +7,23 @@
   import { listSessions, sessionsQueryKey, type LoggedSession } from "../api/sessions";
   import { describeSync, describeSyncFailure, syncGarmin } from "../api/sync";
   import { addDays, mondayOf, todayIso, weekOffset } from "../dates";
+  import { goalsQueryKey } from "../api/goals";
+  import GoalScreen from "./GoalScreen.svelte";
   import NewSession from "./NewSession.svelte";
   import PresetForm from "./PresetForm.svelte";
   import PresetsScreen from "./PresetsScreen.svelte";
   import SessionsScreen from "./SessionsScreen.svelte";
   import WeekScreen from "./WeekScreen.svelte";
 
-  type View = "week" | "sessions" | "new" | "edit" | "presets" | "preset-new" | "preset-edit";
+  type View =
+    | "week"
+    | "sessions"
+    | "new"
+    | "edit"
+    | "presets"
+    | "preset-new"
+    | "preset-edit"
+    | "goal";
 
   const queryClient = useQueryClient();
   const today = todayIso();
@@ -51,6 +61,7 @@
       queryClient.setQueryData(identityQueryKey, null);
       void queryClient.removeQueries({ queryKey: sessionsQueryKey });
       void queryClient.removeQueries({ queryKey: presetsQueryKey });
+      void queryClient.removeQueries({ queryKey: goalsQueryKey });
     },
   }));
 
@@ -112,6 +123,11 @@
 
   function openPresets() {
     view = "presets";
+    window.scrollTo(0, 0);
+  }
+
+  function openGoal() {
+    view = "goal";
     window.scrollTo(0, 0);
   }
 
@@ -192,6 +208,8 @@
     onadd={() => openPreset(null)}
     onopen={openPreset}
   />
+{:else if view === "goal"}
+  <GoalScreen {today} onback={() => (view = "week")} />
 {:else if view === "preset-new"}
   <PresetForm oncancel={closePreset} onsaved={presetsChanged} />
 {:else if view === "preset-edit" && editingPreset}
@@ -230,6 +248,7 @@
     onopen={openEdit}
     onsessions={() => (view = "sessions")}
     onpresets={openPresets}
+    ongoal={openGoal}
     onlogout={onLogout}
   />
 {/if}
