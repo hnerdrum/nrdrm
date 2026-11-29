@@ -14,7 +14,7 @@ use super::schema::{training_session as session, training_session_source as sess
 use crate::domain::effort::Effort;
 use crate::domain::import::PlannedSession;
 use crate::domain::session::{SessionBody, Sport};
-use crate::domain::source::{ActivityProvider, ActivitySource};
+use crate::domain::source::{ActivityProvider, ActivitySource, Measures};
 
 #[derive(Debug)]
 pub enum SessionStoreError {
@@ -34,6 +34,9 @@ pub struct Session {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
     pub source: Option<ActivitySource>,
+    /// What the watch recorded, for an imported session that has any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measures: Option<Measures>,
 }
 
 #[derive(Debug, Queryable, Selectable)]
@@ -54,7 +57,13 @@ struct SourceRow {
     session_id: Uuid,
     provider: ActivityProvider,
     activity_id: String,
+    average_heart_rate: Option<i16>,
+    max_heart_rate: Option<i16>,
+    elevation_gain: Option<i32>,
 }
+
+/// An imported session's source and what the watch recorded.
+type Imported = (ActivitySource, Measures);
 
 /// How a session felt, as stored next to its body.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -212,6 +221,7 @@ pub async fn insert_imported(
         for item in planned {
             let body = to_json(item.body)?;
             let source = item.source;
+            let measures = item.measures;
             let activity_id = source.activity_id.clone();
             let inserted = conn.transaction(|conn| {
                 let row = diesel::insert_into(session::table)
@@ -223,12 +233,15 @@ pub async fn insert_imported(
                         session_source::session_id.eq(row.id),
                         session_source::provider.eq(source.provider),
                         session_source::activity_id.eq(&activity_id),
+                        session_source::average_heart_rate.eq(beats(measures.average_heart_rate)),
+                        session_source::max_heart_rate.eq(beats(measures.max_heart_rate)),
+                        session_source::elevation_gain.eq(metres(measures.elevation_gain)),
                     ))
                     .execute(conn)?;
                 Ok(row)
             });
             match inserted {
-                Ok(row) => saved.push(from_row(row, Some(source))?),
+                Ok(row) => saved.push(from_row(row, Some((source, measures)))?),
                 Err(diesel::result::Error::DatabaseError(
                     DatabaseErrorKind::UniqueViolation,
                     _,
@@ -244,6 +257,48 @@ pub async fn insert_imported(
         Ok(saved)
     })
     .await
+}
+
+/// Fill in what the watch recorded on sources that have no measures yet.
+/// Sources that already have some, and the sessions, stay as they are.
+/// Returns how many sources changed.
+pub async fn fill_measures(
+    pool: &Pool,
+    measures: Vec<(ActivitySource, Measures)>,
+) -> Result<usize, SessionStoreError> {
+    if measures.is_empty() {
+        return Ok(0);
+    }
+    run(pool, move |conn| {
+        let mut changed = 0;
+        for (source, measures) in measures {
+            changed += diesel::update(
+                session_source::table
+                    .filter(session_source::provider.eq(source.provider))
+                    .filter(session_source::activity_id.eq(source.activity_id))
+                    .filter(session_source::average_heart_rate.is_null())
+                    .filter(session_source::max_heart_rate.is_null())
+                    .filter(session_source::elevation_gain.is_null()),
+            )
+            .set((
+                session_source::average_heart_rate.eq(beats(measures.average_heart_rate)),
+                session_source::max_heart_rate.eq(beats(measures.max_heart_rate)),
+                session_source::elevation_gain.eq(metres(measures.elevation_gain)),
+            ))
+            .execute(conn)
+            .map_err(store_err)?;
+        }
+        Ok(changed)
+    })
+    .await
+}
+
+fn beats(value: Option<u16>) -> Option<i16> {
+    value.and_then(|value| i16::try_from(value).ok())
+}
+
+fn metres(value: Option<u32>) -> Option<i32> {
+    value.and_then(|value| i32::try_from(value).ok())
 }
 
 pub async fn delete(pool: &Pool, id: Uuid) -> Result<(), SessionStoreError> {
@@ -311,7 +366,7 @@ fn attach_sources(
 fn sources_for(
     conn: &mut PgConnection,
     ids: &[Uuid],
-) -> Result<HashMap<Uuid, ActivitySource>, SessionStoreError> {
+) -> Result<HashMap<Uuid, Imported>, SessionStoreError> {
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
@@ -322,12 +377,24 @@ fn sources_for(
         .map_err(store_err)?;
     rows.into_iter()
         .map(|row| {
-            source_from(row.provider, row.activity_id).map(|source| (row.session_id, source))
+            let measures = Measures {
+                average_heart_rate: row
+                    .average_heart_rate
+                    .and_then(|value| u16::try_from(value).ok()),
+                max_heart_rate: row
+                    .max_heart_rate
+                    .and_then(|value| u16::try_from(value).ok()),
+                elevation_gain: row
+                    .elevation_gain
+                    .and_then(|value| u32::try_from(value).ok()),
+            };
+            source_from(row.provider, row.activity_id)
+                .map(|source| (row.session_id, (source, measures)))
         })
         .collect()
 }
 
-fn from_row(row: SessionRow, source: Option<ActivitySource>) -> Result<Session, SessionStoreError> {
+fn from_row(row: SessionRow, imported: Option<Imported>) -> Result<Session, SessionStoreError> {
     let body = serde_json::from_value(row.body).map_err(|err| {
         error!("stored session {} has an unreadable body: {err}", row.id);
         SessionStoreError::Unknown
@@ -350,7 +417,11 @@ fn from_row(row: SessionRow, source: Option<ActivitySource>) -> Result<Session, 
         body,
         effort,
         note: row.note,
-        source,
+        measures: imported
+            .as_ref()
+            .map(|(_, measures)| *measures)
+            .filter(|measures| !measures.is_empty()),
+        source: imported.map(|(source, _)| source),
     })
 }
 

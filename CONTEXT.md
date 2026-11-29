@@ -65,3 +65,7 @@ _Avoid_: bio, settings, memory
 **Journal entry**:
 A dated observation, decision or question, written by the owner or the coach. It may have a date to look at it again (it is due from then), and it is resolved when it no longer applies. The profile and the journal are the coach's memory between reviews.
 _Avoid_: note (that is on a session), log (that is the sessions), memory
+
+**Measures**:
+Numbers the watch recorded for a session imported from Garmin: average and max heart rate and elevation gain. They sit on the session's source. Context only; nothing is computed from them, since wrist heart rate on a basic watch is rough.
+_Avoid_: metrics, stats

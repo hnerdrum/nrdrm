@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use chrono::{NaiveDate, NaiveDateTime};
 
 use super::session::SessionBody;
-use super::source::ActivitySource;
+use super::source::{ActivitySource, Measures};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActivityKind {
@@ -21,6 +21,7 @@ pub struct ActivitySummary {
     pub distance_metres: Option<f64>,
     pub duration_seconds: Option<f64>,
     pub kind: ActivityKind,
+    pub measures: Measures,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -28,12 +29,16 @@ pub struct PlannedSession {
     pub on_date: NaiveDate,
     pub body: SessionBody,
     pub source: ActivitySource,
+    pub measures: Measures,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImportPlan {
     pub sessions: Vec<PlannedSession>,
     pub skipped: Vec<String>,
+    /// Measures for activities that are already stored, to fill in where
+    /// the stored source has none. The sessions themselves stay as they are.
+    pub measures: Vec<(ActivitySource, Measures)>,
 }
 
 pub fn import_activities(
@@ -44,6 +49,8 @@ pub fn import_activities(
     let mut seen = stored.clone();
     let mut sessions = Vec::new();
     let mut skipped = Vec::new();
+    let mut measures = Vec::new();
+    let mut filled = HashSet::new();
 
     for summary in summaries {
         if summary.local_start.date() > today {
@@ -53,6 +60,12 @@ pub fn import_activities(
             skipped.push(summary_name(summary));
             continue;
         };
+        if stored.contains(&source) {
+            if !summary.measures.is_empty() && filled.insert(source.clone()) {
+                measures.push((source, summary.measures));
+            }
+            continue;
+        }
         if !seen.insert(source.clone()) {
             continue;
         }
@@ -62,7 +75,11 @@ pub fn import_activities(
         }
     }
 
-    ImportPlan { sessions, skipped }
+    ImportPlan {
+        sessions,
+        skipped,
+        measures,
+    }
 }
 
 fn canonical_source(source: &ActivitySource) -> Option<ActivitySource> {
@@ -99,6 +116,7 @@ fn planned(summary: &ActivitySummary, source: ActivitySource) -> Option<PlannedS
         on_date: summary.local_start.date(),
         body,
         source,
+        measures: summary.measures,
     })
 }
 
@@ -128,7 +146,7 @@ mod tests {
     use chrono::{NaiveDate, NaiveDateTime};
 
     use super::*;
-    use crate::domain::source::{ActivityProvider, ActivitySource};
+    use crate::domain::source::{ActivityProvider, ActivitySource, Measures};
 
     fn today() -> NaiveDate {
         NaiveDate::from_ymd_opt(2026, 11, 8).unwrap()
@@ -163,6 +181,7 @@ mod tests {
             distance_metres: distance,
             duration_seconds: duration,
             kind,
+            measures: Measures::default(),
         }
     }
 
@@ -190,6 +209,7 @@ mod tests {
                     blocks: vec![],
                 },
                 source: source("100"),
+                measures: Measures::default(),
             }]
         );
     }
@@ -286,6 +306,7 @@ mod tests {
                     blocks: vec![],
                 },
                 source: source("300"),
+                measures: Measures::default(),
             }]
         );
         let body = serde_json::to_value(&plan.sessions[0].body).unwrap();
@@ -324,5 +345,39 @@ mod tests {
 
         assert!(plan.sessions.is_empty());
         assert_eq!(plan.skipped, vec!["Treadmill".to_string()]);
+    }
+
+    #[test]
+    fn a_stored_activity_brings_only_its_measures() {
+        let measures = Measures {
+            average_heart_rate: Some(142),
+            max_heart_rate: None,
+            elevation_gain: Some(310),
+        };
+        let ski = ActivitySummary {
+            measures,
+            ..summary(
+                source("300"),
+                "Nordmarka",
+                at(7, 10),
+                ActivityKind::Ski,
+                Some(12_000.0),
+                Some(3_600.0),
+            )
+        };
+        let bare = summary(
+            source("301"),
+            "Run",
+            at(7, 18),
+            ActivityKind::Run,
+            Some(5_000.0),
+            Some(1_500.0),
+        );
+        let stored: HashSet<ActivitySource> = [source("300"), source("301")].into_iter().collect();
+
+        let plan = import_activities(&[ski.clone(), ski, bare], today(), &stored);
+
+        assert!(plan.sessions.is_empty());
+        assert_eq!(plan.measures, vec![(source("300"), measures)]);
     }
 }

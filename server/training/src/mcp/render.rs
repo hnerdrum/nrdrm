@@ -33,6 +33,14 @@ pub struct RenderedSession {
     pub note: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<RenderedSource>,
+    /// What the watch recorded: heart rate in beats per minute and metres
+    /// climbed. Wrist heart rate on a basic watch is rough.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub average_heart_rate: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_heart_rate: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub elevation_gain_m: Option<u32>,
     pub text: String,
 }
 
@@ -114,6 +122,15 @@ pub fn render(session: &StoredSession) -> RenderedSession {
         load: load(session),
         note: session.note.clone(),
         source: session.source.as_ref().map(rendered_source),
+        average_heart_rate: session
+            .measures
+            .and_then(|measures| measures.average_heart_rate),
+        max_heart_rate: session
+            .measures
+            .and_then(|measures| measures.max_heart_rate),
+        elevation_gain_m: session
+            .measures
+            .and_then(|measures| measures.elevation_gain),
         text: describe(session),
     }
 }
@@ -152,6 +169,21 @@ fn describe(session: &StoredSession) -> String {
     }
     if let Some(note) = &session.note {
         text.push_str(&format!(" Note: \"{note}\""));
+    }
+    if let Some(measures) = &session.measures {
+        let mut parts = Vec::new();
+        match (measures.average_heart_rate, measures.max_heart_rate) {
+            (Some(average), Some(max)) => parts.push(format!("HR {average} avg, {max} max")),
+            (Some(average), None) => parts.push(format!("HR {average} avg")),
+            (None, Some(max)) => parts.push(format!("HR {max} max")),
+            (None, None) => {}
+        }
+        if let Some(climb) = measures.elevation_gain {
+            parts.push(format!("{climb} m climbing"));
+        }
+        if !parts.is_empty() {
+            text.push_str(&format!(" {}.", parts.join(", ")));
+        }
     }
     if session.source.is_some() {
         text.push(' ');
@@ -378,6 +410,7 @@ mod tests {
             effort: None,
             note: None,
             source,
+            measures: None,
         }
     }
 
@@ -505,6 +538,34 @@ mod tests {
         assert_eq!(
             rendered.text,
             "Strength on 2026-11-08: squat 5 × 100 kg. plank 45s. pull-up 8."
+        );
+    }
+
+    #[test]
+    fn a_garmin_session_reads_back_its_heart_rate_and_climbing() {
+        let mut session = stored(
+            SessionBody::Ski {
+                distance: 30_000,
+                duration: 7_200,
+                blocks: vec![],
+            },
+            Some(ActivitySource {
+                provider: ActivityProvider::Garmin,
+                activity_id: "124".into(),
+            }),
+        );
+        session.effort = Some(crate::domain::effort::Effort::new(5).unwrap());
+        session.measures = Some(crate::domain::source::Measures {
+            average_heart_rate: Some(142),
+            max_heart_rate: Some(171),
+            elevation_gain: Some(310),
+        });
+        let rendered = render(&session);
+        assert_eq!(rendered.average_heart_rate, Some(142));
+        assert_eq!(rendered.elevation_gain_m, Some(310));
+        assert_eq!(
+            rendered.text,
+            "Ski on 2026-11-08, 30 km in 120 min, 4:00 /km. Effort 5, load 600. HR 142 avg, 171 max, 310 m climbing. From Garmin."
         );
     }
 

@@ -631,6 +631,9 @@ mod tests {
             load: None,
             note: None,
             source: None,
+            average_heart_rate: None,
+            max_heart_rate: None,
+            elevation_gain_m: None,
             text: "Run on 2026-11-08, 10 km in 57 min, 5:42 /km.".to_string(),
         };
         let text = describe_week(

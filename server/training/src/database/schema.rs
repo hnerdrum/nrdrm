@@ -82,6 +82,9 @@ diesel::table! {
         session_id -> Uuid,
         provider -> ActivityProvider,
         activity_id -> Text,
+        average_heart_rate -> Nullable<Int2>,
+        max_heart_rate -> Nullable<Int2>,
+        elevation_gain -> Nullable<Int4>,
     }
 }
 
