@@ -10,6 +10,7 @@ pub(crate) mod http;
 mod input;
 mod journal;
 mod render;
+mod review;
 mod summary;
 mod tools;
 

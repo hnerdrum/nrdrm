@@ -1269,6 +1269,66 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn the_weekly_review_is_a_prompt() {
+        let app = app();
+        let (_, _, bytes) = send(
+            &app,
+            "POST",
+            "/api/mcp",
+            Some(OWNER),
+            None,
+            Some(&initialize()),
+        )
+        .await;
+        let init = parse(&bytes);
+        assert!(
+            init["result"]["capabilities"]["prompts"].is_object(),
+            "{init}"
+        );
+        assert!(init["result"]["instructions"]
+            .as_str()
+            .unwrap()
+            .contains("start from the weekly_review prompt"));
+
+        let (status, _, bytes) = send(
+            &app,
+            "POST",
+            "/api/mcp",
+            Some(OWNER),
+            None,
+            Some(&rpc(90, "prompts/list", json!({}))),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let listed = parse(&bytes);
+        let prompts = listed["result"]["prompts"].as_array().unwrap();
+        assert_eq!(prompts.len(), 1, "{listed}");
+        assert_eq!(prompts[0]["name"], "weekly_review");
+        assert_eq!(prompts[0]["arguments"][0]["name"], "weeks");
+
+        let (status, _, bytes) = send(
+            &app,
+            "POST",
+            "/api/mcp",
+            Some(OWNER),
+            None,
+            Some(&rpc(
+                91,
+                "prompts/get",
+                json!({ "name": "weekly_review", "arguments": { "weeks": "12" } }),
+            )),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let got = parse(&bytes);
+        let text = got["result"]["messages"][0]["content"]["text"]
+            .as_str()
+            .unwrap();
+        assert!(text.contains("training_summary with weeks = 12"), "{got}");
+        assert!(text.contains("add_journal_entry"));
+    }
+
     async fn soft_deleted(pool: &deadpool_diesel::postgres::Pool, id: Uuid) -> bool {
         use crate::database::schema::training_session as session;
         use diesel::prelude::*;

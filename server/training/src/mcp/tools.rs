@@ -1,15 +1,17 @@
 //! The tools an agent calls on the training log: nine for sessions and six
 //! for presets here, four for the goal and its phases in `goals.rs`, five for
-//! the coach's memory in `journal.rs`, and the summary in `summary.rs`.
+//! the coach's memory in `journal.rs`, and the summary in `summary.rs`. The
+//! weekly review prompt is in `review.rs`.
 
 use std::sync::Arc;
 
 use chrono::{Datelike, Duration, NaiveDate};
 use deadpool_diesel::postgres::Pool;
+use rmcp::handler::server::router::prompt::PromptRouter;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{ServerCapabilities, ServerConfig};
-use rmcp::{tool, tool_handler, tool_router, Json, ServerHandler};
+use rmcp::{prompt_handler, tool, tool_handler, tool_router, Json, ServerHandler};
 use schemars::JsonSchema;
 use serde::Serialize;
 
@@ -36,6 +38,7 @@ pub(crate) struct TrainingTools {
     pub(super) db: Pool,
     pub(super) clock: Arc<dyn Clock>,
     tool_router: ToolRouter<Self>,
+    prompt_router: PromptRouter<Self>,
 }
 
 impl TrainingTools {
@@ -47,6 +50,7 @@ impl TrainingTools {
                 + Self::goal_router()
                 + Self::journal_router()
                 + Self::summary_router(),
+            prompt_router: Self::review_prompts(),
         }
     }
 
@@ -454,13 +458,25 @@ impl TrainingTools {
 }
 
 #[tool_handler(router = self.tool_router)]
+#[prompt_handler(router = self.prompt_router)]
 impl ServerHandler for TrainingTools {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_instructions(
-            "The owner's training log. Distance is kilometres and time is minutes. A week runs Monday to Sunday, Europe/Oslo. A preset is a named session with no date for a session the owner repeats, such as a strength routine or an interval set. To log one, use log_preset with its name; list_presets shows them all. A session is outlined by blocks in order: steady parts, repeats, or exercises. Name a warmup block exactly warmup and a cooldown block exactly cooldown.",
+        ServerConfig::new(
+            ServerCapabilities::builder()
+                .enable_tools()
+                .enable_prompts()
+                .build(),
         )
+        .with_instructions(INSTRUCTIONS)
     }
 }
+
+const INSTRUCTIONS: &str = "The owner's training log, and the memory of the owner's coach. Distance is kilometres and time is minutes. A week runs Monday to Sunday, Europe/Oslo. \
+A session can say how it felt: effort 1 to 10 (easy 1–4, moderate 5–6, hard 7–10) and a note; load is effort × minutes. Sessions imported from Garmin come without an effort: ask the owner and use rate_session. \
+A preset is a named session with no date for a session the owner repeats, such as a strength routine or an interval set. To log one, use log_preset with its name; list_presets shows them all. A session is outlined by blocks in order: steady parts, repeats, or exercises. Name a warmup block exactly warmup and a cooldown block exactly cooldown. \
+The goal is an event with a target time (get_goal, set_goal), split into phases with weekly hours and a share of hard sessions (set_phase). training_summary has the weeks as numbers against those targets; use it rather than adding up sessions. \
+The coach's memory is the athlete profile (get_profile, set_profile) and the journal of dated observations, decisions and questions (list_journal, add_journal_entry, resolve_journal_entry). Read both before judging the training, and write back what was decided. \
+To review the training, start from the weekly_review prompt; it lists the steps.";
 
 #[derive(Debug, Serialize, JsonSchema)]
 struct Week {
