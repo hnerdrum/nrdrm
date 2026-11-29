@@ -739,7 +739,7 @@ mod tests {
         );
         assert_eq!(
             body["token_endpoint_auth_methods_supported"],
-            serde_json::json!(["none", "client_secret_post"])
+            serde_json::json!(["none"])
         );
         assert_eq!(body["scopes_supported"], serde_json::json!(["training"]));
     }
