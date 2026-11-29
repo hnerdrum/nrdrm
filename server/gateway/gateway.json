@@ -110,6 +110,30 @@
           "methods": ["GET", "PUT", "DELETE"],
           "auth": "session"
         },
+        { "path": "goals", "methods": ["GET", "POST"], "auth": "session" },
+        {
+          "path": "goals/*",
+          "methods": ["GET", "PUT", "DELETE"],
+          "auth": "session"
+        },
+        {
+          "path": "goals/*/phases",
+          "methods": ["GET", "POST"],
+          "auth": "session"
+        },
+        {
+          "path": "phases/*",
+          "methods": ["PUT", "DELETE"],
+          "auth": "session"
+        },
+        { "path": "summary", "methods": ["GET"], "auth": "session" },
+        { "path": "profile", "methods": ["GET", "PUT"], "auth": "session" },
+        { "path": "journal", "methods": ["GET", "POST"], "auth": "session" },
+        {
+          "path": "journal/*",
+          "methods": ["PUT", "DELETE"],
+          "auth": "session"
+        },
         {
           "path": "oauth-protected-resource",
           "methods": ["GET"],

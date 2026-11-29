@@ -74,6 +74,7 @@ pub(crate) async fn run_sync(state: &AppState) -> Result<SyncResponse, SyncError
     let stored = session::stored_sources(&state.db).await?;
     let plan = import_activities(&summaries, today, &stored);
     let sessions = session::insert_imported(&state.db, plan.sessions).await?;
+    session::fill_measures(&state.db, plan.measures).await?;
     Ok(SyncResponse {
         sessions,
         skipped: plan.skipped,
@@ -101,7 +102,7 @@ mod tests {
     use crate::database::session::{self, Session};
     use crate::domain::import::{ActivityKind, ActivitySummary, PlannedSession};
     use crate::domain::session::SessionBody;
-    use crate::domain::source::{ActivityProvider, ActivitySource};
+    use crate::domain::source::{ActivityProvider, ActivitySource, Measures};
     use crate::router::main::{init_router, test_state, AppState};
 
     #[derive(Debug, Deserialize)]
@@ -174,6 +175,7 @@ mod tests {
             distance_metres: distance,
             duration_seconds: duration,
             kind,
+            measures: Measures::default(),
         }
     }
 
@@ -290,6 +292,72 @@ mod tests {
             .await
             .expect("session delete")
             .expect("session delete");
+    }
+
+    #[tokio::test]
+    async fn a_later_sync_fills_in_measures_once() {
+        use crate::domain::source::Measures;
+        // Inside the sync window, and outside August, which other tests clear.
+        let on_date = NaiveDate::from_ymd_opt(2400, 7, 25).unwrap();
+        let state = test_state();
+        forget(&state, on_date, on_date).await;
+        let ski = |measures: Measures| ActivitySummary {
+            measures,
+            ..activity(
+                "measured-2400",
+                "Nordmarka",
+                on_date.and_hms_opt(10, 0, 0).unwrap(),
+                ActivityKind::Ski,
+                Some(30_000.0),
+                Some(7_200.0),
+            )
+        };
+        let sync_with = |measures: Measures| {
+            let (app, _) = app(Arc::new(Fixture {
+                summaries: vec![ski(measures)],
+                requested: Arc::new(Mutex::new(None)),
+            }));
+            async move {
+                let (status, bytes) = call(&app, "POST", "/api/sync", None).await;
+                assert_eq!(
+                    status,
+                    StatusCode::OK,
+                    "{}",
+                    String::from_utf8_lossy(&bytes)
+                );
+                let (_, bytes) = call(
+                    &app,
+                    "GET",
+                    "/api/sessions?from=2400-07-25&to=2400-07-25",
+                    None,
+                )
+                .await;
+                parse::<Vec<serde_json::Value>>(&bytes)
+            }
+        };
+
+        let first = sync_with(Measures::default()).await;
+        assert_eq!(first.len(), 1);
+        assert!(first[0].get("measures").is_none(), "{}", first[0]);
+
+        let measured = Measures {
+            average_heart_rate: Some(142),
+            max_heart_rate: Some(171),
+            elevation_gain: Some(310),
+        };
+        let second = sync_with(measured).await;
+        assert_eq!(second.len(), 1);
+        assert_eq!(second[0]["measures"]["averageHeartRate"], 142);
+        assert_eq!(second[0]["measures"]["elevationGain"], 310);
+
+        let third = sync_with(Measures {
+            average_heart_rate: Some(99),
+            ..measured
+        })
+        .await;
+        assert_eq!(third[0]["measures"]["averageHeartRate"], 142);
+
+        forget(&state, on_date, on_date).await;
     }
 
     #[tokio::test]
@@ -439,6 +507,7 @@ mod tests {
                 blocks: vec![],
             },
             source: source("shared-2400"),
+            measures: Measures::default(),
         }];
         let saved = session::insert_imported(&state.db, planned.clone())
             .await

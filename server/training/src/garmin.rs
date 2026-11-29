@@ -9,7 +9,7 @@ use tracing::{error, warn};
 
 use crate::activities::{ActivityClient, ActivityClientError};
 use crate::domain::import::{ActivityKind, ActivitySummary};
-use crate::domain::source::{ActivityProvider, ActivitySource};
+use crate::domain::source::{ActivityProvider, ActivitySource, Measures};
 
 const ORIGIN: &str = "https://personal.connectapi.garmin.com";
 const PAGE_LIMIT: i64 = 100;
@@ -243,6 +243,11 @@ fn summary_from_activity(item: &serde_json::Value) -> Option<ActivitySummary> {
         distance_metres: activity.distance,
         duration_seconds: activity.duration,
         kind: kind_of(&type_key),
+        measures: Measures::from_watch(
+            activity.average_hr,
+            activity.max_hr,
+            activity.elevation_gain,
+        ),
     })
 }
 
@@ -349,6 +354,12 @@ struct GarminActivity {
     distance: Option<f64>,
     #[serde(default)]
     duration: Option<f64>,
+    #[serde(default, rename = "averageHR")]
+    average_hr: Option<f64>,
+    #[serde(default, rename = "maxHR")]
+    max_hr: Option<f64>,
+    #[serde(default)]
+    elevation_gain: Option<f64>,
 }
 
 #[derive(Deserialize)]
@@ -443,6 +454,41 @@ mod tests {
         assert_eq!(page.summaries[1].kind, ActivityKind::Ski);
         assert_eq!(page.summaries[2].kind, ActivityKind::Other);
         assert_eq!(page.summaries[2].name, "Strength");
+    }
+
+    #[test]
+    fn an_activity_keeps_its_heart_rate_and_climbing_when_it_has_them() {
+        let body = r#"[
+            {
+                "activityId": 400,
+                "activityName": "Birken training",
+                "startTimeLocal": "2026-11-07 09:00:00",
+                "activityType": { "typeKey": "cross_country_classic_skiing" },
+                "distance": 30000,
+                "duration": 7200,
+                "averageHR": 142.0,
+                "maxHR": 171,
+                "elevationGain": 310.4
+            },
+            {
+                "activityId": 401,
+                "startTimeLocal": "2026-11-07 18:00:00",
+                "activityType": { "typeKey": "running" },
+                "distance": 5000,
+                "duration": 1500,
+                "averageHR": null
+            }
+        ]"#;
+        let page = parse_activity_summaries(body).unwrap();
+        assert_eq!(
+            page.summaries[0].measures,
+            Measures {
+                average_heart_rate: Some(142),
+                max_heart_rate: Some(171),
+                elevation_gain: Some(310),
+            }
+        );
+        assert!(page.summaries[1].measures.is_empty());
     }
 
     #[test]

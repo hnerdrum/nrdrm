@@ -274,17 +274,28 @@ mod tests {
         assert_eq!(
             names,
             [
+                "add_journal_entry",
                 "create_preset",
+                "delete_phase",
                 "delete_preset",
                 "delete_session",
+                "get_goal",
+                "get_profile",
                 "latest_session",
+                "list_journal",
                 "list_presets",
                 "log_preset",
                 "log_ride",
                 "log_run",
                 "log_ski",
                 "log_strength",
+                "rate_session",
+                "resolve_journal_entry",
                 "save_session_as_preset",
+                "set_goal",
+                "set_phase",
+                "set_profile",
+                "training_summary",
                 "update_preset",
                 "update_session",
                 "week",
@@ -919,6 +930,403 @@ mod tests {
 
         forget(&db, Uuid::parse_str(&id).unwrap()).await;
         forget(&db, Uuid::parse_str(&strength_id).unwrap()).await;
+    }
+
+    #[tokio::test]
+    async fn a_session_keeps_its_effort_load_and_note() {
+        let state = test_state();
+        let db = state.db.clone();
+        let app = init_router(state);
+        let on_date = "2413-01-07";
+
+        let logged = tool(
+            &app,
+            50,
+            "log_ski",
+            json!({ "on_date": on_date, "distance_km": 30, "minutes": 120, "effort": 4, "note": " easy, good glide " }),
+        )
+        .await;
+        let ski = &logged["result"]["structuredContent"];
+        assert_eq!(ski["effort"], 4);
+        assert_eq!(ski["load"], 480);
+        assert_eq!(ski["note"], "easy, good glide");
+        assert_eq!(
+            ski["text"],
+            "Ski on 2413-01-07, 30 km in 120 min, 4:00 /km. Effort 4, load 480. Note: \"easy, good glide\""
+        );
+        let id = ski["id"].as_str().unwrap().to_string();
+
+        let rated = tool(&app, 51, "rate_session", json!({ "id": id, "effort": 7 })).await;
+        let rated = &rated["result"]["structuredContent"];
+        assert_eq!(rated["effort"], 7);
+        assert_eq!(rated["load"], 840);
+        assert_eq!(rated["note"], "easy, good glide");
+        assert_eq!(rated["kilometres"], 30.0);
+
+        let updated = tool(
+            &app,
+            52,
+            "update_session",
+            json!({ "id": id, "minutes": 110, "note": "" }),
+        )
+        .await;
+        let updated = &updated["result"]["structuredContent"];
+        assert_eq!(updated["effort"], 7);
+        assert_eq!(updated["load"], 770);
+        assert!(updated.get("note").is_none(), "{updated}");
+
+        assert_eq!(
+            tool_error(&app, 53, "rate_session", json!({ "id": id, "effort": 11 })).await,
+            "Effort is a whole number from 1 to 10"
+        );
+        assert_eq!(
+            tool_error(
+                &app,
+                54,
+                "log_run",
+                json!({ "on_date": on_date, "distance_km": 5, "minutes": 25, "note": "x".repeat(501) })
+            )
+            .await,
+            "A note can't be over 500 characters"
+        );
+
+        let strength = tool(
+            &app,
+            55,
+            "log_strength",
+            json!({
+                "on_date": on_date,
+                "effort": 6,
+                "blocks": [{ "kind": "exercise", "name": "squat", "sets": [{ "reps": 5 }] }]
+            }),
+        )
+        .await;
+        let strength = &strength["result"]["structuredContent"];
+        assert_eq!(strength["effort"], 6);
+        assert!(strength.get("load").is_none(), "{strength}");
+        assert_eq!(
+            strength["text"],
+            "Strength on 2413-01-07: squat 5. Effort 6."
+        );
+
+        forget(&db, Uuid::parse_str(&id).unwrap()).await;
+        forget(
+            &db,
+            Uuid::parse_str(strength["id"].as_str().unwrap()).unwrap(),
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn a_goal_is_set_read_and_changed() {
+        let app = app();
+        // A run that failed halfway may have left its goal behind.
+        let (_, _, bytes) = send(&app, "GET", "/api/goals", None, None, None).await;
+        let goals: Vec<Value> = serde_json::from_slice(&bytes).unwrap();
+        for stale in goals
+            .iter()
+            .filter(|goal| goal["name"] == "Birkebeinerrennet test")
+        {
+            let uri = format!("/api/goals/{}", stale["id"].as_str().unwrap());
+            send(&app, "DELETE", &uri, None, None, None).await;
+        }
+        let created = tool(
+            &app,
+            60,
+            "set_goal",
+            json!({
+                "name": "Birkebeinerrennet test",
+                "event_date": "2026-11-09",
+                "sport": "ski",
+                "distance_km": 54,
+                "target": "3:45:00",
+                "note": "The mark was 3:45–4:00 lately."
+            }),
+        )
+        .await;
+        let goal = &created["result"]["structuredContent"];
+        assert_eq!(goal["target"], "3:45:00");
+        assert_eq!(goal["target_pace"], "4:10 /km");
+        assert_eq!(goal["days_to_go"], 1);
+        let id = goal["id"].as_str().unwrap().to_string();
+
+        let read = tool(&app, 61, "get_goal", json!({})).await;
+        let read = &read["result"]["structuredContent"];
+        assert_eq!(read["goal"]["id"], id);
+        assert_eq!(
+            read["text"],
+            "Birkebeinerrennet test, ski, 54 km on 2026-11-09, target 3:45:00 (4:10 /km), 1 day to go. Note: \"The mark was 3:45–4:00 lately.\"\nNo phases yet. Add them with set_phase."
+        );
+
+        let changed = tool(
+            &app,
+            62,
+            "set_goal",
+            json!({ "id": id, "target": "3:50", "note": "" }),
+        )
+        .await;
+        let changed = &changed["result"]["structuredContent"];
+        assert_eq!(changed["target"], "3:50:00");
+        assert_eq!(changed["kilometres"], 54.0);
+        assert!(changed.get("note").is_none(), "{changed}");
+
+        assert_eq!(
+            tool_error(&app, 63, "set_goal", json!({ "name": "Half" })).await,
+            "A new goal needs a name, event_date, sport, distance_km and target"
+        );
+        assert_eq!(
+            tool_error(&app, 64, "set_goal", json!({ "id": id, "target": "fast" })).await,
+            "A target time is h:mm:ss or h:mm, such as 3:45:00"
+        );
+
+        let taper = tool(
+            &app,
+            65,
+            "set_phase",
+            json!({
+                "name": "Taper",
+                "starts_on": "2026-11-02",
+                "ends_on": "2026-11-09",
+                "weekly_hours": 4.5,
+                "hard_percent": 10,
+                "focus": "Short and sharp."
+            }),
+        )
+        .await;
+        let taper = &taper["result"]["structuredContent"];
+        assert_eq!(taper["goal_id"], id);
+        assert_eq!(taper["current"], true);
+        assert_eq!(
+            taper["text"],
+            "Taper: 2026-11-02 to 2026-11-09, 4.5 h a week, 10 % hard (now). Focus: Short and sharp."
+        );
+        let taper_id = taper["id"].as_str().unwrap().to_string();
+
+        assert_eq!(
+            tool_error(
+                &app,
+                66,
+                "set_phase",
+                json!({ "goal_id": id, "name": "Build", "starts_on": "2026-10-01", "ends_on": "2026-11-02", "weekly_hours": 8, "hard_percent": 20 })
+            )
+            .await,
+            "It overlaps the phase \"Taper\""
+        );
+        let build = tool(
+            &app,
+            67,
+            "set_phase",
+            json!({ "goal_id": id, "name": "Build", "starts_on": "2026-10-01", "ends_on": "2026-11-01", "weekly_hours": 8, "hard_percent": 20 }),
+        )
+        .await;
+        assert_eq!(build["result"]["structuredContent"]["current"], false);
+
+        let read = tool(&app, 68, "get_goal", json!({})).await;
+        let read = &read["result"]["structuredContent"];
+        assert_eq!(read["phases"].as_array().unwrap().len(), 2);
+        let text = read["text"].as_str().unwrap();
+        assert!(
+            text.ends_with("\nPhases:\nBuild: 2026-10-01 to 2026-11-01, 8 h a week, 20 % hard.\nTaper: 2026-11-02 to 2026-11-09, 4.5 h a week, 10 % hard (now). Focus: Short and sharp."),
+            "{text}"
+        );
+
+        let changed = tool(
+            &app,
+            69,
+            "set_phase",
+            json!({ "id": taper_id, "weekly_hours": 5, "focus": "" }),
+        )
+        .await;
+        let changed = &changed["result"]["structuredContent"];
+        assert_eq!(changed["weekly_hours"], 5.0);
+        assert!(changed.get("focus").is_none(), "{changed}");
+
+        let deleted = tool(&app, 70, "delete_phase", json!({ "id": taper_id })).await;
+        assert!(deleted["result"]["structuredContent"]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("Deleted. Taper"));
+
+        let (status, _, _) = send(
+            &app,
+            "DELETE",
+            &format!("/api/goals/{id}"),
+            None,
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+    }
+
+    #[tokio::test]
+    async fn the_coach_keeps_a_profile_and_a_journal() {
+        let _held = crate::router::main::PROFILE_LOCK.lock().await;
+        let app = app();
+        let before = tool(&app, 70, "get_profile", json!({})).await;
+        let before = before["result"]["structuredContent"]["text"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let saved = tool(
+            &app,
+            71,
+            "set_profile",
+            json!({ "text": " Classic only. Calf flares past 80 km a week. " }),
+        )
+        .await;
+        assert_eq!(
+            saved["result"]["structuredContent"]["text"],
+            "Classic only. Calf flares past 80 km a week."
+        );
+        let read = tool(&app, 72, "get_profile", json!({})).await;
+        assert_eq!(
+            read["result"]["structuredContent"]["text"],
+            "Classic only. Calf flares past 80 km a week."
+        );
+
+        let marker = Uuid::new_v4().simple().to_string();
+        let added = tool(
+            &app,
+            73,
+            "add_journal_entry",
+            json!({ "kind": "decision", "text": format!("Cut volume 20% {marker}"), "review_on": "2026-11-08" }),
+        )
+        .await;
+        let added = &added["result"]["structuredContent"];
+        assert_eq!(added["author"], "coach");
+        assert_eq!(added["written_on"], "2026-11-08");
+        assert_eq!(added["due"], true);
+        let id = added["id"].as_str().unwrap().to_string();
+
+        let listed = tool(&app, 74, "list_journal", json!({})).await;
+        let text = listed["result"]["structuredContent"]["text"]
+            .as_str()
+            .unwrap();
+        assert!(
+            text.contains(&format!(
+                "[2026-11-08, decision, by coach, review 2026-11-08, DUE] Cut volume 20% {marker}"
+            )),
+            "{text}"
+        );
+
+        let resolved = tool(&app, 75, "resolve_journal_entry", json!({ "id": id })).await;
+        let resolved = &resolved["result"]["structuredContent"];
+        assert_eq!(resolved["resolved"], true);
+        assert_eq!(resolved["due"], false);
+
+        assert_eq!(
+            tool_error(
+                &app,
+                76,
+                "add_journal_entry",
+                json!({ "kind": "question", "text": "  " })
+            )
+            .await,
+            "Write the entry"
+        );
+
+        let (status, _, _) = send(
+            &app,
+            "DELETE",
+            &format!("/api/journal/{id}"),
+            None,
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let restore = if before == "The profile is empty." {
+            String::new()
+        } else {
+            before
+        };
+        tool(&app, 77, "set_profile", json!({ "text": restore })).await;
+    }
+
+    #[tokio::test]
+    async fn the_summary_reads_week_by_week() {
+        let app = app();
+        let read = tool(&app, 80, "training_summary", json!({ "weeks": 2 })).await;
+        let summary = &read["result"]["structuredContent"];
+        let weeks = summary["weeks"].as_array().unwrap();
+        assert_eq!(weeks.len(), 2);
+        assert_eq!(weeks[0]["week"], "2026-W44");
+        assert_eq!(weeks[1]["week"], "2026-W45");
+        assert_eq!(weeks[1]["partial"], true);
+        let text = summary["text"].as_str().unwrap();
+        assert!(
+            text.contains("\n2 weeks from 2026-10-26 to 2026-11-08. Over the full week: "),
+            "{text}"
+        );
+        assert!(text.contains("\n2026-W45  "), "{text}");
+        assert!(text.contains("(so far)"), "{text}");
+
+        assert_eq!(
+            tool_error(&app, 81, "training_summary", json!({ "weeks": 0 })).await,
+            "Weeks is a whole number from 1 to 52"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_weekly_review_is_a_prompt() {
+        let app = app();
+        let (_, _, bytes) = send(
+            &app,
+            "POST",
+            "/api/mcp",
+            Some(OWNER),
+            None,
+            Some(&initialize()),
+        )
+        .await;
+        let init = parse(&bytes);
+        assert!(
+            init["result"]["capabilities"]["prompts"].is_object(),
+            "{init}"
+        );
+        assert!(init["result"]["instructions"]
+            .as_str()
+            .unwrap()
+            .contains("start from the weekly_review prompt"));
+
+        let (status, _, bytes) = send(
+            &app,
+            "POST",
+            "/api/mcp",
+            Some(OWNER),
+            None,
+            Some(&rpc(90, "prompts/list", json!({}))),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let listed = parse(&bytes);
+        let prompts = listed["result"]["prompts"].as_array().unwrap();
+        assert_eq!(prompts.len(), 1, "{listed}");
+        assert_eq!(prompts[0]["name"], "weekly_review");
+        assert_eq!(prompts[0]["arguments"][0]["name"], "weeks");
+
+        let (status, _, bytes) = send(
+            &app,
+            "POST",
+            "/api/mcp",
+            Some(OWNER),
+            None,
+            Some(&rpc(
+                91,
+                "prompts/get",
+                json!({ "name": "weekly_review", "arguments": { "weeks": "12" } }),
+            )),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let got = parse(&bytes);
+        let text = got["result"]["messages"][0]["content"]["text"]
+            .as_str()
+            .unwrap();
+        assert!(text.contains("training_summary with weeks = 12"), "{got}");
+        assert!(text.contains("add_journal_entry"));
     }
 
     async fn soft_deleted(pool: &deadpool_diesel::postgres::Pool, id: Uuid) -> bool {

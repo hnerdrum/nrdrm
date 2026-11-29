@@ -1,40 +1,44 @@
-//! The fourteen tools an agent calls on the training log: eight for sessions
-//! and six for presets.
+//! The tools an agent calls on the training log: nine for sessions and six
+//! for presets here, four for the goal and its phases in `goals.rs`, five for
+//! the coach's memory in `journal.rs`, and the summary in `summary.rs`. The
+//! weekly review prompt is in `review.rs`.
 
 use std::sync::Arc;
 
 use chrono::{Datelike, Duration, NaiveDate};
 use deadpool_diesel::postgres::Pool;
+use rmcp::handler::server::router::prompt::PromptRouter;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{ServerCapabilities, ServerConfig};
-use rmcp::{tool, tool_handler, tool_router, Json, ServerHandler};
+use rmcp::{prompt_handler, tool, tool_handler, tool_router, Json, ServerHandler};
 use schemars::JsonSchema;
 use serde::Serialize;
 
 use crate::clock::Clock;
 use crate::database::preset::{self, PresetStoreError};
-use crate::database::session::{self, SessionStoreError};
+use crate::database::session::{self, Feel, SessionStoreError};
 use crate::domain::preset::{body_rejection, preset_name};
 use crate::domain::session::Sport;
 use crate::domain::week::{week_totals, WeekTotals};
 
 use super::convert::{
-    apply_update, body_from_input, prepare_ride, prepare_run, prepare_ski, prepare_strength,
-    update_body,
+    apply_update, body_from_input, changed_feel, feel, prepare_ride, prepare_run, prepare_ski,
+    prepare_strength, update_body,
 };
 use super::input::{
     DeleteQuery, DistanceSession, LatestQuery, LogPresetQuery, PresetIdQuery, PresetInput,
-    PresetUpdateQuery, PresetsQuery, SaveAsPresetQuery, SportName, StrengthSession, UpdateQuery,
-    WeekQuery,
+    PresetUpdateQuery, PresetsQuery, RateQuery, SaveAsPresetQuery, SportName, StrengthSession,
+    UpdateQuery, WeekQuery,
 };
 use super::render::{render, render_preset, RenderedPreset, RenderedSession};
 
 #[derive(Clone)]
 pub(crate) struct TrainingTools {
-    db: Pool,
-    clock: Arc<dyn Clock>,
+    pub(super) db: Pool,
+    pub(super) clock: Arc<dyn Clock>,
     tool_router: ToolRouter<Self>,
+    prompt_router: PromptRouter<Self>,
 }
 
 impl TrainingTools {
@@ -42,16 +46,23 @@ impl TrainingTools {
         Self {
             db,
             clock,
-            tool_router: Self::tool_router(),
+            tool_router: Self::tool_router()
+                + Self::goal_router()
+                + Self::journal_router()
+                + Self::summary_router(),
+            prompt_router: Self::review_prompts(),
         }
     }
 
     async fn saved(
         &self,
         prepared: Result<super::convert::PreparedSession, &'static str>,
+        effort: Option<u8>,
+        note: Option<&str>,
     ) -> Result<Json<RenderedSession>, String> {
         let prepared = prepared.map_err(str::to_string)?;
-        let session = session::create(&self.db, prepared.on_date, prepared.body)
+        let feel = feel(effort, note).map_err(str::to_string)?;
+        let session = session::create(&self.db, prepared.on_date, prepared.body, feel)
             .await
             .map_err(explain)?;
         Ok(Json(render(&session)))
@@ -137,7 +148,7 @@ impl TrainingTools {
     }
 
     #[tool(
-        description = "Log a run. Distance is kilometres and time is minutes, for the whole session. Blocks outline it in order: steady parts (warmup, cooldown, tempo) and repeats. With blocks, a distance or time left out is what the blocks add up to; one given may be more, never less.",
+        description = "Log a run. Distance is kilometres and time is minutes, for the whole session. Blocks outline it in order: steady parts (warmup, cooldown, tempo) and repeats. With blocks, a distance or time left out is what the blocks add up to; one given may be more, never less. Effort (1 to 10) and a note say how it felt.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -148,11 +159,16 @@ impl TrainingTools {
         &self,
         Parameters(input): Parameters<DistanceSession>,
     ) -> Result<Json<RenderedSession>, String> {
-        self.saved(prepare_run(&input, self.clock.as_ref())).await
+        self.saved(
+            prepare_run(&input, self.clock.as_ref()),
+            input.effort,
+            input.note.as_deref(),
+        )
+        .await
     }
 
     #[tool(
-        description = "Log a ride. Distance is kilometres and time is minutes, for the whole session. Blocks outline it in order: steady parts (warmup, cooldown, tempo) and repeats. With blocks, a distance or time left out is what the blocks add up to; one given may be more, never less.",
+        description = "Log a ride. Distance is kilometres and time is minutes, for the whole session. Blocks outline it in order: steady parts (warmup, cooldown, tempo) and repeats. With blocks, a distance or time left out is what the blocks add up to; one given may be more, never less. Effort (1 to 10) and a note say how it felt.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -163,11 +179,16 @@ impl TrainingTools {
         &self,
         Parameters(input): Parameters<DistanceSession>,
     ) -> Result<Json<RenderedSession>, String> {
-        self.saved(prepare_ride(&input, self.clock.as_ref())).await
+        self.saved(
+            prepare_ride(&input, self.clock.as_ref()),
+            input.effort,
+            input.note.as_deref(),
+        )
+        .await
     }
 
     #[tool(
-        description = "Log a ski. Distance is kilometres and time is minutes, for the whole session. Blocks outline it in order: steady parts (warmup, cooldown, tempo) and repeats. With blocks, a distance or time left out is what the blocks add up to; one given may be more, never less.",
+        description = "Log a ski. Distance is kilometres and time is minutes, for the whole session. Blocks outline it in order: steady parts (warmup, cooldown, tempo) and repeats. With blocks, a distance or time left out is what the blocks add up to; one given may be more, never less. Effort (1 to 10) and a note say how it felt.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -178,11 +199,16 @@ impl TrainingTools {
         &self,
         Parameters(input): Parameters<DistanceSession>,
     ) -> Result<Json<RenderedSession>, String> {
-        self.saved(prepare_ski(&input, self.clock.as_ref())).await
+        self.saved(
+            prepare_ski(&input, self.clock.as_ref()),
+            input.effort,
+            input.note.as_deref(),
+        )
+        .await
     }
 
     #[tool(
-        description = "Log a strength session as blocks in order: exercises, and steady blocks for a warmup such as the rower. A set is reps and an optional weight in kilograms, or a hold in seconds.",
+        description = "Log a strength session as blocks in order: exercises, and steady blocks for a warmup such as the rower. A set is reps and an optional weight in kilograms, or a hold in seconds. Effort (1 to 10) and a note say how it felt.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -193,12 +219,16 @@ impl TrainingTools {
         &self,
         Parameters(input): Parameters<StrengthSession>,
     ) -> Result<Json<RenderedSession>, String> {
-        self.saved(prepare_strength(&input, self.clock.as_ref()))
-            .await
+        self.saved(
+            prepare_strength(&input, self.clock.as_ref()),
+            input.effort,
+            input.note.as_deref(),
+        )
+        .await
     }
 
     #[tool(
-        description = "Change one session. A field that is omitted stays as it is, and the sport stays the same. Blocks, when given, replace every block; a distance or time that was only what the old blocks added up to follows the new ones.",
+        description = "Change one session. A field that is omitted stays as it is, and the sport stays the same. Blocks, when given, replace every block; a distance or time that was only what the old blocks added up to follows the new ones. An empty note removes the note.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -212,7 +242,35 @@ impl TrainingTools {
         let stored = session::find(&self.db, query.id).await.map_err(explain)?;
         let prepared =
             apply_update(stored.on_date, &stored.body, &query.change()).map_err(str::to_string)?;
-        let saved = session::update(&self.db, query.id, prepared.on_date, prepared.body)
+        let feel = changed_feel(&stored_feel(&stored), query.effort, query.note.as_deref())
+            .map_err(str::to_string)?;
+        let saved = session::update(&self.db, query.id, prepared.on_date, prepared.body, feel)
+            .await
+            .map_err(explain)?;
+        Ok(Json(render(&saved)))
+    }
+
+    #[tool(
+        description = "Say how a logged session felt: effort 1 to 10 (easy 1–4, moderate 5–6, hard 7–10) and an optional note. A note replaces the old one, an empty note removes it, and an omitted one stays. The date and body stay. Use it for sessions imported from Garmin, which come without an effort.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn rate_session(
+        &self,
+        Parameters(query): Parameters<RateQuery>,
+    ) -> Result<Json<RenderedSession>, String> {
+        let stored = session::find(&self.db, query.id).await.map_err(explain)?;
+        let feel = changed_feel(
+            &stored_feel(&stored),
+            Some(query.effort),
+            query.note.as_deref(),
+        )
+        .map_err(str::to_string)?;
+        let saved = session::rate(&self.db, query.id, feel)
             .await
             .map_err(explain)?;
         Ok(Json(render(&saved)))
@@ -364,7 +422,8 @@ impl TrainingTools {
             _ => return Err("Give the preset's id or its name, not both".to_string()),
         };
         let on_date = query.on_date.unwrap_or_else(|| self.clock.today());
-        let session = session::create(&self.db, on_date, stored.body.clone())
+        let feel = feel(query.effort, query.note.as_deref()).map_err(str::to_string)?;
+        let session = session::create(&self.db, on_date, stored.body.clone(), feel)
             .await
             .map_err(explain)?;
         let mut rendered = render(&session);
@@ -399,13 +458,25 @@ impl TrainingTools {
 }
 
 #[tool_handler(router = self.tool_router)]
+#[prompt_handler(router = self.prompt_router)]
 impl ServerHandler for TrainingTools {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_instructions(
-            "The owner's training log. Distance is kilometres and time is minutes. A week runs Monday to Sunday, Europe/Oslo. A preset is a named session with no date for a session the owner repeats, such as a strength routine or an interval set. To log one, use log_preset with its name; list_presets shows them all. A session is outlined by blocks in order: steady parts, repeats, or exercises. Name a warmup block exactly warmup and a cooldown block exactly cooldown.",
+        ServerConfig::new(
+            ServerCapabilities::builder()
+                .enable_tools()
+                .enable_prompts()
+                .build(),
         )
+        .with_instructions(INSTRUCTIONS)
     }
 }
+
+const INSTRUCTIONS: &str = "The owner's training log, and the memory of the owner's coach. Distance is kilometres and time is minutes. A week runs Monday to Sunday, Europe/Oslo. \
+A session can say how it felt: effort 1 to 10 (easy 1–4, moderate 5–6, hard 7–10) and a note; load is effort × minutes. Sessions imported from Garmin come without an effort: ask the owner and use rate_session. \
+A preset is a named session with no date for a session the owner repeats, such as a strength routine or an interval set. To log one, use log_preset with its name; list_presets shows them all. A session is outlined by blocks in order: steady parts, repeats, or exercises. Name a warmup block exactly warmup and a cooldown block exactly cooldown. \
+The goal is an event with a target time (get_goal, set_goal), split into phases with weekly hours and a share of hard sessions (set_phase). training_summary has the weeks as numbers against those targets; use it rather than adding up sessions. \
+The coach's memory is the athlete profile (get_profile, set_profile) and the journal of dated observations, decisions and questions (list_journal, add_journal_entry, resolve_journal_entry). Read both before judging the training, and write back what was decided. \
+To review the training, start from the weekly_review prompt; it lists the steps.";
 
 #[derive(Debug, Serialize, JsonSchema)]
 struct Week {
@@ -432,12 +503,19 @@ struct Latest {
     text: String,
 }
 
-fn sport(name: SportName) -> Sport {
+pub(super) fn sport(name: SportName) -> Sport {
     match name {
         SportName::Run => Sport::Run,
         SportName::Ride => Sport::Ride,
         SportName::Ski => Sport::Ski,
         SportName::Strength => Sport::Strength,
+    }
+}
+
+fn stored_feel(stored: &session::Session) -> Feel {
+    Feel {
+        effort: stored.effort,
+        note: stored.note.clone(),
     }
 }
 
@@ -568,7 +646,13 @@ mod tests {
             pace: Some("5:42 /km".to_string()),
             speed_kmh: None,
             blocks: Vec::new(),
+            effort: None,
+            load: None,
+            note: None,
             source: None,
+            average_heart_rate: None,
+            max_heart_rate: None,
+            elevation_gain_m: None,
             text: "Run on 2026-11-08, 10 km in 57 min, 5:42 /km.".to_string(),
         };
         let text = describe_week(

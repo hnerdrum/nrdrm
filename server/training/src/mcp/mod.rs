@@ -5,9 +5,13 @@
 //! The agent calls these through `/api/mcp`.
 
 mod convert;
+mod goals;
 pub(crate) mod http;
 mod input;
+mod journal;
 mod render;
+mod review;
+mod summary;
 mod tools;
 
 pub use convert::{
