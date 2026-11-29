@@ -19,6 +19,7 @@
   import { sportLabel } from "../format";
   import Button from "./Button.svelte";
   import NoteField from "./NoteField.svelte";
+  import PhaseList from "./PhaseList.svelte";
   import TextField from "./TextField.svelte";
 
   type Props = {
@@ -209,6 +210,9 @@
             <Button variant="quiet" onclick={() => openForm(goal)}>Edit goal</Button>
           </div>
         </section>
+        {#key goal.id}
+          <PhaseList {goal} {today} />
+        {/key}
       {:else if goals.data}
         <div class="empty grid justify-items-start gap-6 py-6">
           <p class="text-[1.75rem] leading-[1.15] font-light tracking-[-0.03em]">No goal ahead.</p>

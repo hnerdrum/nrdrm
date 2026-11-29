@@ -76,3 +76,40 @@ export function daysBetween(from: string, to: string): number {
       86_400_000,
   );
 }
+
+/** A dated part of the training towards a goal. */
+export type Phase = {
+  id: string;
+  goalId: string;
+  name: string;
+  startsOn: string;
+  endsOn: string;
+  weeklyMinutes: number;
+  /** Percent of sessions that should be hard (effort 7–10). */
+  hardShare: number;
+  focus?: string;
+};
+
+export type PhaseDraft = Omit<Phase, 'id' | 'goalId'>;
+
+export const phasesQueryKey = (goalId: string) =>
+  [...goalsQueryKey, goalId, 'phases'] as const;
+
+export function listPhases(goalId: string): Promise<Phase[]> {
+  return request(`/training/goals/${goalId}/phases`);
+}
+
+export function createPhase(goalId: string, draft: PhaseDraft): Promise<Phase> {
+  return request(`/training/goals/${goalId}/phases`, {
+    method: 'POST',
+    body: draft,
+  });
+}
+
+export function updatePhase(id: string, draft: PhaseDraft): Promise<Phase> {
+  return request(`/training/phases/${id}`, { method: 'PUT', body: draft });
+}
+
+export async function deletePhase(id: string): Promise<void> {
+  await request(`/training/phases/${id}`, { method: 'DELETE' });
+}

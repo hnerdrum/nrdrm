@@ -8,12 +8,20 @@ declare module '@tanstack/svelte-query' {
 
 export class ApiError extends Error {
   readonly status: number;
+  /** The server's reason, for a request it turned down as bad. */
+  readonly reason: string | null;
 
-  constructor(status: number) {
+  constructor(status: number, reason: string | null = null) {
     super(`Request failed (${status})`);
     this.name = 'ApiError';
     this.status = status;
+    this.reason = reason;
   }
+}
+
+/** The server's reason for turning a request down, if it gave one. */
+export function rejectionReason(error: unknown): string | null {
+  return error instanceof ApiError ? error.reason : null;
 }
 
 export function isUnauthorized(error: unknown): boolean {
@@ -44,7 +52,7 @@ export async function request<T>(
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
   });
   if (!response.ok) {
-    throw new ApiError(response.status);
+    throw new ApiError(response.status, await reasonOf(response));
   }
   if (response.status === 204) {
     return undefined as T;
@@ -54,4 +62,16 @@ export async function request<T>(
     return undefined as T;
   }
   return JSON.parse(text) as T;
+}
+
+async function reasonOf(response: Response): Promise<string | null> {
+  if (response.status !== 400) {
+    return null;
+  }
+  try {
+    const body: unknown = await response.json();
+    return typeof body === 'string' ? body : null;
+  } catch {
+    return null;
+  }
 }
