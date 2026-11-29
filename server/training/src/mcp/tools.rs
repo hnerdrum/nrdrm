@@ -1,6 +1,6 @@
 //! The tools an agent calls on the training log: nine for sessions and six
-//! for presets here, two for the goal in `goals.rs`, and five for the
-//! coach's memory in `journal.rs`.
+//! for presets here, four for the goal and its phases in `goals.rs`, and five
+//! for the coach's memory in `journal.rs`.
 
 use std::sync::Arc;
 

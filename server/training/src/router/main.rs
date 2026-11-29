@@ -25,6 +25,7 @@ pub fn init_router(state: AppState) -> Router {
     super::sessions::routes()
         .merge(super::presets::routes())
         .merge(super::goals::routes())
+        .merge(super::phases::routes())
         .merge(super::journal::routes())
         .merge(super::sync::routes())
         .merge(super::mcp::routes(&state))

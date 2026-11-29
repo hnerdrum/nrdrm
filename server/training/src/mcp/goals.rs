@@ -8,7 +8,10 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::database::goal::{self, Goal, GoalStoreError};
+use crate::database::phase::{self, Phase, PhaseStoreError};
 use crate::domain::goal::{current, GoalDraft};
+use crate::domain::phase::PhaseDraft;
+use crate::router::phases::checked;
 
 use super::input::SportName;
 use super::tools::{sport, TrainingTools};
@@ -65,7 +68,61 @@ pub struct RenderedGoal {
 #[derive(Debug, Serialize, JsonSchema)]
 pub(crate) struct CurrentGoal {
     goal: Option<RenderedGoal>,
+    /// The goal's phases, in order.
+    phases: Vec<RenderedPhase>,
     text: String,
+}
+
+/// A phase to create, or with `id` the phase to change. When changing, a
+/// field that is omitted stays as it is.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, Default)]
+#[serde(deny_unknown_fields)]
+pub struct PhaseInput {
+    #[serde(default)]
+    pub id: Option<Uuid>,
+    /// The goal it belongs to; the current goal when omitted.
+    #[serde(default)]
+    pub goal_id: Option<Uuid>,
+    /// Such as "Base", "Build", "Race-specific" or "Taper".
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub starts_on: Option<NaiveDate>,
+    /// On or before the goal's event.
+    #[serde(default)]
+    pub ends_on: Option<NaiveDate>,
+    /// Hours a week to train, such as 7.5.
+    #[serde(default)]
+    pub weekly_hours: Option<f64>,
+    /// Percent of sessions that should be hard (effort 7–10), 0 to 100.
+    #[serde(default)]
+    pub hard_percent: Option<u8>,
+    /// What the phase is for, in words. An empty focus removes it.
+    #[serde(default)]
+    pub focus: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Default)]
+#[serde(deny_unknown_fields)]
+pub struct PhaseIdQuery {
+    pub id: Uuid,
+}
+
+/// A phase in the units an agent reads back.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct RenderedPhase {
+    pub id: Uuid,
+    pub goal_id: Uuid,
+    pub name: String,
+    pub starts_on: NaiveDate,
+    pub ends_on: NaiveDate,
+    pub weekly_hours: f64,
+    pub hard_percent: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<String>,
+    /// Today falls in it.
+    pub current: bool,
+    pub text: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Default)]
@@ -75,7 +132,7 @@ pub struct NoInput {}
 #[tool_router(router = goal_router, vis = "pub(crate)")]
 impl TrainingTools {
     #[tool(
-        description = "The goal training is for now: the one with the nearest event on or after today, with its target time and pace and the days to go.",
+        description = "The goal training is for now: the one with the nearest event on or after today, with its target time and pace, the days to go, and its phases in order with the current one marked.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -88,12 +145,102 @@ impl TrainingTools {
     ) -> Result<Json<CurrentGoal>, String> {
         let today = self.clock.today();
         let goals = goal::list(&self.db).await.map_err(explain_goal)?;
-        let found = current(&goals, today, |goal| &goal.draft).map(|goal| render_goal(goal, today));
-        let text = match &found {
-            Some(goal) => goal.text.clone(),
-            None => "No goal ahead. Set one with set_goal.".to_string(),
+        let Some(found) = current(&goals, today, |goal| &goal.draft) else {
+            return Ok(Json(CurrentGoal {
+                goal: None,
+                phases: Vec::new(),
+                text: "No goal ahead. Set one with set_goal.".to_string(),
+            }));
         };
-        Ok(Json(CurrentGoal { goal: found, text }))
+        let phases: Vec<RenderedPhase> = phase::list(&self.db, found.id)
+            .await
+            .map_err(explain_phase)?
+            .iter()
+            .map(|phase| render_phase(phase, today))
+            .collect();
+        let goal = render_goal(found, today);
+        let mut text = goal.text.clone();
+        if phases.is_empty() {
+            text.push_str("\nNo phases yet. Add them with set_phase.");
+        } else {
+            text.push_str("\nPhases:");
+            for phase in &phases {
+                text.push('\n');
+                text.push_str(&phase.text);
+            }
+        }
+        Ok(Json(CurrentGoal {
+            goal: Some(goal),
+            phases,
+            text,
+        }))
+    }
+
+    #[tool(
+        description = "Set a phase of a goal: a dated part of the training (such as base, build, race-specific, taper) with weekly hours, the percent of sessions that should be hard (effort 7–10) and a focus in words. Phases of one goal don't overlap and end on or before the event. Without id it creates a phase of goal_id, or of the current goal; with id it changes that phase, and omitted fields stay.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn set_phase(
+        &self,
+        Parameters(input): Parameters<PhaseInput>,
+    ) -> Result<Json<RenderedPhase>, String> {
+        let today = self.clock.today();
+        let saved = match input.id {
+            Some(id) => {
+                let stored = phase::find(&self.db, id).await.map_err(explain_phase)?;
+                let draft = changed_phase(stored.draft, &input)?;
+                let draft = checked(&self.db, stored.goal_id, draft, Some(id))
+                    .await
+                    .map_err(|err| err.message())?;
+                phase::update(&self.db, id, draft).await
+            }
+            None => {
+                let goal_id = match input.goal_id {
+                    Some(goal_id) => goal_id,
+                    None => {
+                        let goals = goal::list(&self.db).await.map_err(explain_goal)?;
+                        current(&goals, today, |goal| &goal.draft)
+                            .map(|goal| goal.id)
+                            .ok_or_else(|| {
+                                "No goal ahead. Set one with set_goal first.".to_string()
+                            })?
+                    }
+                };
+                let draft = checked(&self.db, goal_id, new_phase(&input)?, None)
+                    .await
+                    .map_err(|err| err.message())?;
+                phase::create(&self.db, goal_id, draft).await
+            }
+        }
+        .map_err(explain_phase)?;
+        Ok(Json(render_phase(&saved, today)))
+    }
+
+    #[tool(
+        description = "Delete one phase of a goal.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn delete_phase(
+        &self,
+        Parameters(query): Parameters<PhaseIdQuery>,
+    ) -> Result<Json<RenderedPhase>, String> {
+        let stored = phase::find(&self.db, query.id)
+            .await
+            .map_err(explain_phase)?;
+        phase::delete(&self.db, query.id)
+            .await
+            .map_err(explain_phase)?;
+        let mut rendered = render_phase(&stored, self.clock.today());
+        rendered.text = format!("Deleted. {}", rendered.text);
+        Ok(Json(rendered))
     }
 
     #[tool(
@@ -164,6 +311,93 @@ fn changed(stored: GoalDraft, input: &GoalInput) -> Result<GoalDraft, String> {
     }
     .accepted()
     .map_err(str::to_string)
+}
+
+const NEW_PHASE: &str =
+    "A new phase needs a name, starts_on, ends_on, weekly_hours and hard_percent";
+
+fn new_phase(input: &PhaseInput) -> Result<PhaseDraft, String> {
+    let (Some(name), Some(starts_on), Some(ends_on), Some(hours), Some(hard_share)) = (
+        &input.name,
+        input.starts_on,
+        input.ends_on,
+        input.weekly_hours,
+        input.hard_percent,
+    ) else {
+        return Err(NEW_PHASE.to_string());
+    };
+    Ok(PhaseDraft {
+        name: name.clone(),
+        starts_on,
+        ends_on,
+        weekly_minutes: weekly_minutes(hours)?,
+        hard_share,
+        focus: input.focus.clone(),
+    })
+}
+
+fn changed_phase(stored: PhaseDraft, input: &PhaseInput) -> Result<PhaseDraft, String> {
+    Ok(PhaseDraft {
+        name: input.name.clone().unwrap_or(stored.name),
+        starts_on: input.starts_on.unwrap_or(stored.starts_on),
+        ends_on: input.ends_on.unwrap_or(stored.ends_on),
+        weekly_minutes: match input.weekly_hours {
+            Some(hours) => weekly_minutes(hours)?,
+            None => stored.weekly_minutes,
+        },
+        hard_share: input.hard_percent.unwrap_or(stored.hard_share),
+        focus: match &input.focus {
+            Some(focus) => Some(focus.clone()),
+            None => stored.focus,
+        },
+    })
+}
+
+fn weekly_minutes(hours: f64) -> Result<u32, String> {
+    let minutes = (hours * 60.0).round();
+    if !minutes.is_finite() || minutes < 1.0 || minutes > f64::from(u32::MAX) {
+        return Err("Give the weekly hours, more than 0 and at most 40".to_string());
+    }
+    Ok(minutes as u32)
+}
+
+pub(crate) fn render_phase(phase: &Phase, today: NaiveDate) -> RenderedPhase {
+    let draft = &phase.draft;
+    let current = draft.contains(today);
+    let hours = f64::from(draft.weekly_minutes) / 60.0;
+    let hours = (hours * 100.0).round() / 100.0;
+    let mut text = format!(
+        "{}: {} to {}, {} h a week, {} % hard",
+        draft.name, draft.starts_on, draft.ends_on, hours, draft.hard_share
+    );
+    if current {
+        text.push_str(" (now)");
+    }
+    text.push('.');
+    if let Some(focus) = &draft.focus {
+        text.push_str(&format!(" Focus: {focus}"));
+    }
+    RenderedPhase {
+        id: phase.id,
+        goal_id: phase.goal_id,
+        name: draft.name.clone(),
+        starts_on: draft.starts_on,
+        ends_on: draft.ends_on,
+        weekly_hours: hours,
+        hard_percent: draft.hard_share,
+        focus: draft.focus.clone(),
+        current,
+        text,
+    }
+}
+
+fn explain_phase(err: PhaseStoreError) -> String {
+    match err {
+        PhaseStoreError::NotFound => "Phase not found".to_string(),
+        PhaseStoreError::Connection | PhaseStoreError::Unknown => {
+            "Couldn't reach the training log.".to_string()
+        }
+    }
 }
 
 fn metres(kilometres: f64) -> Result<u32, String> {

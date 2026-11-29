@@ -54,6 +54,21 @@ diesel::table! {
 }
 
 diesel::table! {
+    training_phase (id) {
+        id -> Uuid,
+        goal_id -> Uuid,
+        name -> Text,
+        starts_on -> Date,
+        ends_on -> Date,
+        weekly_minutes -> Int4,
+        hard_share -> Int2,
+        focus -> Nullable<Text>,
+        created_at -> Timestamptz,
+        updated_at -> Timestamptz,
+    }
+}
+
+diesel::table! {
     training_preset (id) {
         id -> Uuid,
         name -> Text,
@@ -88,12 +103,14 @@ diesel::table! {
     }
 }
 
+diesel::joinable!(training_phase -> training_goal (goal_id));
 diesel::joinable!(training_session_source -> training_session (session_id));
 
 diesel::allow_tables_to_appear_in_same_query!(
     training_athlete_profile,
     training_goal,
     training_journal_entry,
+    training_phase,
     training_preset,
     training_session,
     training_session_source,

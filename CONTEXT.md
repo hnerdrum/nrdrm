@@ -58,6 +58,10 @@ _Avoid_: TSS, training load (that is a Garmin number we don't have), stress
 An event the owner trains for: a name, a date, a sport (run, ride or ski), a distance and a target time, with a note on where the target came from. "The goal" is the one with the nearest event on or after today.
 _Avoid_: target (that is the time inside a goal), race, objective
 
+**Phase**:
+A dated part of the training towards a goal (base, build, race-specific, taper), with weekly targets for hours and for the share of hard sessions, and a focus in words. Phases of one goal do not overlap and end on or before the event.
+_Avoid_: block (that is part of a session body), period, cycle, plan, week
+
 **Athlete profile**:
 One text the owner and the coach keep about the owner: injuries, available days, equipment, technique, what has worked. Durable facts only; dated decisions go in the journal.
 _Avoid_: bio, settings, memory

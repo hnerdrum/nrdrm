@@ -276,6 +276,7 @@ mod tests {
             [
                 "add_journal_entry",
                 "create_preset",
+                "delete_phase",
                 "delete_preset",
                 "delete_session",
                 "get_goal",
@@ -292,6 +293,7 @@ mod tests {
                 "resolve_journal_entry",
                 "save_session_as_preset",
                 "set_goal",
+                "set_phase",
                 "set_profile",
                 "update_preset",
                 "update_session",
@@ -1017,6 +1019,16 @@ mod tests {
     #[tokio::test]
     async fn a_goal_is_set_read_and_changed() {
         let app = app();
+        // A run that failed halfway may have left its goal behind.
+        let (_, _, bytes) = send(&app, "GET", "/api/goals", None, None, None).await;
+        let goals: Vec<Value> = serde_json::from_slice(&bytes).unwrap();
+        for stale in goals
+            .iter()
+            .filter(|goal| goal["name"] == "Birkebeinerrennet test")
+        {
+            let uri = format!("/api/goals/{}", stale["id"].as_str().unwrap());
+            send(&app, "DELETE", &uri, None, None, None).await;
+        }
         let created = tool(
             &app,
             60,
@@ -1042,7 +1054,7 @@ mod tests {
         assert_eq!(read["goal"]["id"], id);
         assert_eq!(
             read["text"],
-            "Birkebeinerrennet test, ski, 54 km on 2026-11-09, target 3:45:00 (4:10 /km), 1 day to go. Note: \"The mark was 3:45–4:00 lately.\""
+            "Birkebeinerrennet test, ski, 54 km on 2026-11-09, target 3:45:00 (4:10 /km), 1 day to go. Note: \"The mark was 3:45–4:00 lately.\"\nNo phases yet. Add them with set_phase."
         );
 
         let changed = tool(
@@ -1065,6 +1077,74 @@ mod tests {
             tool_error(&app, 64, "set_goal", json!({ "id": id, "target": "fast" })).await,
             "A target time is h:mm:ss or h:mm, such as 3:45:00"
         );
+
+        let taper = tool(
+            &app,
+            65,
+            "set_phase",
+            json!({
+                "name": "Taper",
+                "starts_on": "2026-11-02",
+                "ends_on": "2026-11-09",
+                "weekly_hours": 4.5,
+                "hard_percent": 10,
+                "focus": "Short and sharp."
+            }),
+        )
+        .await;
+        let taper = &taper["result"]["structuredContent"];
+        assert_eq!(taper["goal_id"], id);
+        assert_eq!(taper["current"], true);
+        assert_eq!(
+            taper["text"],
+            "Taper: 2026-11-02 to 2026-11-09, 4.5 h a week, 10 % hard (now). Focus: Short and sharp."
+        );
+        let taper_id = taper["id"].as_str().unwrap().to_string();
+
+        assert_eq!(
+            tool_error(
+                &app,
+                66,
+                "set_phase",
+                json!({ "goal_id": id, "name": "Build", "starts_on": "2026-10-01", "ends_on": "2026-11-02", "weekly_hours": 8, "hard_percent": 20 })
+            )
+            .await,
+            "It overlaps the phase \"Taper\""
+        );
+        let build = tool(
+            &app,
+            67,
+            "set_phase",
+            json!({ "goal_id": id, "name": "Build", "starts_on": "2026-10-01", "ends_on": "2026-11-01", "weekly_hours": 8, "hard_percent": 20 }),
+        )
+        .await;
+        assert_eq!(build["result"]["structuredContent"]["current"], false);
+
+        let read = tool(&app, 68, "get_goal", json!({})).await;
+        let read = &read["result"]["structuredContent"];
+        assert_eq!(read["phases"].as_array().unwrap().len(), 2);
+        let text = read["text"].as_str().unwrap();
+        assert!(
+            text.ends_with("\nPhases:\nBuild: 2026-10-01 to 2026-11-01, 8 h a week, 20 % hard.\nTaper: 2026-11-02 to 2026-11-09, 4.5 h a week, 10 % hard (now). Focus: Short and sharp."),
+            "{text}"
+        );
+
+        let changed = tool(
+            &app,
+            69,
+            "set_phase",
+            json!({ "id": taper_id, "weekly_hours": 5, "focus": "" }),
+        )
+        .await;
+        let changed = &changed["result"]["structuredContent"];
+        assert_eq!(changed["weekly_hours"], 5.0);
+        assert!(changed.get("focus").is_none(), "{changed}");
+
+        let deleted = tool(&app, 70, "delete_phase", json!({ "id": taper_id })).await;
+        assert!(deleted["result"]["structuredContent"]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("Deleted. Taper"));
 
         let (status, _, _) = send(
             &app,
