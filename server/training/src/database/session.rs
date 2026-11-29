@@ -11,6 +11,7 @@ use tracing::{debug, error};
 use uuid::Uuid;
 
 use super::schema::{training_session as session, training_session_source as session_source};
+use crate::domain::effort::Effort;
 use crate::domain::import::PlannedSession;
 use crate::domain::session::{SessionBody, Sport};
 use crate::domain::source::{ActivityProvider, ActivitySource};
@@ -28,6 +29,10 @@ pub struct Session {
     pub id: Uuid,
     pub on_date: NaiveDate,
     pub body: SessionBody,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<Effort>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     pub source: Option<ActivitySource>,
 }
 
@@ -38,6 +43,8 @@ struct SessionRow {
     id: Uuid,
     on_date: NaiveDate,
     body: Value,
+    effort: Option<i16>,
+    note: Option<String>,
 }
 
 #[derive(Debug, Queryable, Selectable)]
@@ -49,15 +56,28 @@ struct SourceRow {
     activity_id: String,
 }
 
+/// How a session felt, as stored next to its body.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Feel {
+    pub effort: Option<Effort>,
+    pub note: Option<String>,
+}
+
 pub async fn create(
     pool: &Pool,
     on_date: NaiveDate,
     body: SessionBody,
+    feel: Feel,
 ) -> Result<Session, SessionStoreError> {
     let body = to_json(body)?;
     run(pool, move |conn| {
         diesel::insert_into(session::table)
-            .values((session::on_date.eq(on_date), session::body.eq(body)))
+            .values((
+                session::on_date.eq(on_date),
+                session::body.eq(body),
+                session::effort.eq(feel.effort.map(stored_effort)),
+                session::note.eq(feel.note),
+            ))
             .returning(SessionRow::as_returning())
             .get_result(conn)
             .map_err(store_err)
@@ -124,6 +144,7 @@ pub async fn update(
     id: Uuid,
     on_date: NaiveDate,
     body: SessionBody,
+    feel: Feel,
 ) -> Result<Session, SessionStoreError> {
     let body = to_json(body)?;
     run(pool, move |conn| {
@@ -132,7 +153,32 @@ pub async fn update(
                 .filter(session::deleted_at.is_null())
                 .filter(session::id.eq(id)),
         )
-        .set((session::on_date.eq(on_date), session::body.eq(body)))
+        .set((
+            session::on_date.eq(on_date),
+            session::body.eq(body),
+            session::effort.eq(feel.effort.map(stored_effort)),
+            session::note.eq(feel.note),
+        ))
+        .returning(SessionRow::as_returning())
+        .get_result(conn)
+        .map_err(store_err)
+        .and_then(|row| one(conn, row))
+    })
+    .await
+}
+
+/// Set how a session felt, leaving its date and body.
+pub async fn rate(pool: &Pool, id: Uuid, feel: Feel) -> Result<Session, SessionStoreError> {
+    run(pool, move |conn| {
+        diesel::update(
+            session::table
+                .filter(session::deleted_at.is_null())
+                .filter(session::id.eq(id)),
+        )
+        .set((
+            session::effort.eq(feel.effort.map(stored_effort)),
+            session::note.eq(feel.note),
+        ))
         .returning(SessionRow::as_returning())
         .get_result(conn)
         .map_err(store_err)
@@ -286,12 +332,30 @@ fn from_row(row: SessionRow, source: Option<ActivitySource>) -> Result<Session, 
         error!("stored session {} has an unreadable body: {err}", row.id);
         SessionStoreError::Unknown
     })?;
+    let effort = row
+        .effort
+        .map(|value| {
+            u8::try_from(value)
+                .map_err(|_| "out of range")
+                .and_then(Effort::new)
+                .map_err(|err| {
+                    error!("stored session {} has an unreadable effort: {err}", row.id);
+                    SessionStoreError::Unknown
+                })
+        })
+        .transpose()?;
     Ok(Session {
         id: row.id,
         on_date: row.on_date,
         body,
+        effort,
+        note: row.note,
         source,
     })
+}
+
+fn stored_effort(effort: Effort) -> i16 {
+    i16::from(effort.value())
 }
 
 fn source_from(

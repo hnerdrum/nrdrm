@@ -7,7 +7,8 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use super::main::AppState;
-use crate::database::session::{self, Session, SessionStoreError};
+use crate::database::session::{self, Feel, Session, SessionStoreError};
+use crate::domain::effort::{session_note, Effort};
 use crate::domain::session::{SessionBody, Sport};
 
 pub fn routes() -> Router<AppState> {
@@ -25,6 +26,29 @@ pub fn routes() -> Router<AppState> {
 struct SessionInput {
     on_date: NaiveDate,
     body: SessionBody,
+    #[serde(default)]
+    effort: Option<u8>,
+    #[serde(default)]
+    note: Option<String>,
+}
+
+impl SessionInput {
+    /// The body and how it felt, or why they can't be saved.
+    fn checked(self) -> Result<(NaiveDate, SessionBody, Feel), ApiError> {
+        if let Some(message) = self.body.rejection() {
+            return Err(ApiError::BadRequest(message));
+        }
+        let effort = self
+            .effort
+            .map(Effort::new)
+            .transpose()
+            .map_err(ApiError::BadRequest)?;
+        let note = match self.note {
+            Some(text) => session_note(&text).map_err(ApiError::BadRequest)?,
+            None => None,
+        };
+        Ok((self.on_date, self.body, Feel { effort, note }))
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -65,10 +89,8 @@ async fn create(
     State(state): State<AppState>,
     Json(input): Json<SessionInput>,
 ) -> Result<(StatusCode, Json<Session>), ApiError> {
-    if let Some(message) = input.body.rejection() {
-        return Err(ApiError::BadRequest(message));
-    }
-    let saved = session::create(&state.db, input.on_date, input.body).await?;
+    let (on_date, body, feel) = input.checked()?;
+    let saved = session::create(&state.db, on_date, body, feel).await?;
     Ok((StatusCode::CREATED, Json(saved)))
 }
 
@@ -110,10 +132,8 @@ async fn update(
     Path(id): Path<Uuid>,
     Json(input): Json<SessionInput>,
 ) -> Result<Json<Session>, ApiError> {
-    if let Some(message) = input.body.rejection() {
-        return Err(ApiError::BadRequest(message));
-    }
-    let saved = session::update(&state.db, id, input.on_date, input.body).await?;
+    let (on_date, body, feel) = input.checked()?;
+    let saved = session::update(&state.db, id, on_date, body, feel).await?;
     Ok(Json(saved))
 }
 
@@ -631,6 +651,80 @@ mod tests {
         assert_eq!(
             parse::<String>(&bytes),
             "The blocks add up to more than the session"
+        );
+
+        clear(&app, monday, sunday).await;
+    }
+
+    #[tokio::test]
+    async fn keeps_how_a_session_felt_and_replaces_it_on_update() {
+        let app = app();
+        let (monday, sunday) = week_containing(2403, 4, 1);
+        clear(&app, monday, sunday).await;
+        let body = r#"{"sport":"ski","distance":30000,"duration":7200}"#;
+
+        let (status, bytes) = call(
+            &app,
+            "POST",
+            "/api/sessions",
+            Some(&format!(
+                r#"{{"onDate":"{monday}","body":{body},"effort":6,"note":"  heavy legs  "}}"#
+            )),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::CREATED,
+            "{}",
+            String::from_utf8_lossy(&bytes)
+        );
+        let saved: serde_json::Value = parse(&bytes);
+        assert_eq!(saved["effort"], 6);
+        assert_eq!(saved["note"], "heavy legs");
+        let uri = format!("/api/sessions/{}", saved["id"].as_str().unwrap());
+
+        let (status, bytes) = call(
+            &app,
+            "PUT",
+            &uri,
+            Some(&format!(
+                r#"{{"onDate":"{monday}","body":{body},"note":" "}}"#
+            )),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let updated: serde_json::Value = parse(&bytes);
+        assert!(updated.get("effort").is_none(), "{updated}");
+        assert!(updated.get("note").is_none(), "{updated}");
+
+        for (extra, message) in [
+            (r#""effort":0"#, "Effort is a whole number from 1 to 10"),
+            (r#""effort":11"#, "Effort is a whole number from 1 to 10"),
+        ] {
+            let (status, bytes) = call(
+                &app,
+                "POST",
+                "/api/sessions",
+                Some(&format!(r#"{{"onDate":"{monday}","body":{body},{extra}}}"#)),
+            )
+            .await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            assert_eq!(parse::<String>(&bytes), message);
+        }
+        let long = "x".repeat(501);
+        let (status, bytes) = call(
+            &app,
+            "PUT",
+            &uri,
+            Some(&format!(
+                r#"{{"onDate":"{monday}","body":{body},"note":"{long}"}}"#
+            )),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            parse::<String>(&bytes),
+            "A note can't be over 500 characters"
         );
 
         clear(&app, monday, sunday).await;

@@ -23,6 +23,14 @@ pub struct RenderedSession {
     pub speed_kmh: Option<f64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blocks: Vec<BlockInput>,
+    /// How hard it felt, 1 to 10.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<u8>,
+    /// Effort × minutes. A strength session has no time, so no load.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub load: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<RenderedSource>,
     pub text: String,
@@ -102,6 +110,9 @@ pub fn render(session: &StoredSession) -> RenderedSession {
         pace: fields.pace,
         speed_kmh: fields.speed_kmh,
         blocks: fields.blocks,
+        effort: session.effort.map(|effort| effort.value()),
+        load: load(session),
+        note: session.note.clone(),
         source: session.source.as_ref().map(rendered_source),
         text: describe(session),
     }
@@ -132,11 +143,27 @@ fn describe(session: &StoredSession) -> String {
     };
     let lead = format!("{name} on {}", session.on_date);
     let mut text = describe_body(&lead, &session.body);
+    match (session.effort, load(session)) {
+        (Some(effort), Some(load)) => {
+            text.push_str(&format!(" Effort {}, load {load}.", effort.value()))
+        }
+        (Some(effort), None) => text.push_str(&format!(" Effort {}.", effort.value())),
+        (None, _) => {}
+    }
+    if let Some(note) = &session.note {
+        text.push_str(&format!(" Note: \"{note}\""));
+    }
     if session.source.is_some() {
         text.push(' ');
         text.push_str("From Garmin.");
     }
     text
+}
+
+/// Effort × minutes, when the session has both.
+fn load(session: &StoredSession) -> Option<u32> {
+    let (_, duration) = session.body.totals()?;
+    Some(session.effort?.load(duration))
 }
 
 /// `lead` names what the body belongs to, such as "Run on 2026-11-08".
@@ -348,6 +375,8 @@ mod tests {
             id: Uuid::nil(),
             on_date: date(2026, 11, 8),
             body,
+            effort: None,
+            note: None,
             source,
         }
     }

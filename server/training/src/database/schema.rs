@@ -22,6 +22,8 @@ diesel::table! {
         on_date -> Date,
         body -> Jsonb,
         deleted_at -> Nullable<Timestamptz>,
+        effort -> Nullable<Int2>,
+        note -> Nullable<Text>,
     }
 }
 

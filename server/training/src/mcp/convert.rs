@@ -1,6 +1,8 @@
 use chrono::NaiveDate;
 
 use crate::clock::Clock;
+use crate::database::session::Feel;
+use crate::domain::effort::{session_note, Effort};
 use crate::domain::session::{
     block_totals, Block, Exercise, ExerciseSet, Interval, SessionBody, Sport, Steady,
 };
@@ -81,8 +83,36 @@ pub fn body_from_input(
             distance_km,
             minutes,
             blocks: input.to_vec(),
+            ..Default::default()
         },
     )
+}
+
+/// How a new session felt, from the effort and note an agent typed.
+pub fn feel(effort: Option<u8>, note: Option<&str>) -> Result<Feel, &'static str> {
+    Ok(Feel {
+        effort: effort.map(Effort::new).transpose()?,
+        note: note.map(session_note).transpose()?.flatten(),
+    })
+}
+
+/// `stored` with the effort and note an agent typed: an omitted one stays,
+/// and an empty note removes it.
+pub fn changed_feel(
+    stored: &Feel,
+    effort: Option<u8>,
+    note: Option<&str>,
+) -> Result<Feel, &'static str> {
+    Ok(Feel {
+        effort: match effort {
+            Some(value) => Some(Effort::new(value)?),
+            None => stored.effort,
+        },
+        note: match note {
+            Some(text) => session_note(text)?,
+            None => stored.note.clone(),
+        },
+    })
 }
 
 /// `body` with the fields in `update` changed, by the rules `update_session`

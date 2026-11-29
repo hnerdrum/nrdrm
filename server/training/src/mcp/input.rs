@@ -20,6 +20,13 @@ pub struct DistanceSession {
     pub minutes: Option<f64>,
     #[serde(default)]
     pub blocks: Vec<BlockInput>,
+    /// How hard the whole session felt, 1 to 10: easy 1–4, moderate 5–6,
+    /// hard 7–10.
+    #[serde(default)]
+    pub effort: Option<u8>,
+    /// A short note on how it went, at most 500 characters.
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 /// One part of a session, in order, tagged by `kind`.
@@ -66,6 +73,13 @@ pub struct StrengthSession {
     #[serde(default)]
     pub on_date: Option<NaiveDate>,
     pub blocks: Vec<BlockInput>,
+    /// How hard the whole session felt, 1 to 10: easy 1–4, moderate 5–6,
+    /// hard 7–10.
+    #[serde(default)]
+    pub effort: Option<u8>,
+    /// A short note on how it went, at most 500 characters.
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 /// A loaded or bodyweight effort, or a timed hold such as a plank.
@@ -143,6 +157,12 @@ pub struct UpdateQuery {
     pub minutes: Option<f64>,
     #[serde(default)]
     pub blocks: Option<Vec<BlockInput>>,
+    /// How hard the whole session felt, 1 to 10.
+    #[serde(default)]
+    pub effort: Option<u8>,
+    /// Replaces the note; an empty note removes it.
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 impl UpdateQuery {
@@ -235,6 +255,26 @@ pub struct LogPresetQuery {
     pub name: Option<String>,
     #[serde(default)]
     pub on_date: Option<NaiveDate>,
+    /// How hard the whole session felt, 1 to 10: easy 1–4, moderate 5–6,
+    /// hard 7–10.
+    #[serde(default)]
+    pub effort: Option<u8>,
+    /// A short note on how it went, at most 500 characters.
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+/// How a logged session felt. `note`, when given, replaces the note; an
+/// empty note removes it, and an omitted one stays.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Default)]
+#[serde(deny_unknown_fields)]
+pub struct RateQuery {
+    pub id: Uuid,
+    /// How hard the whole session felt, 1 to 10: easy 1–4, moderate 5–6,
+    /// hard 7–10.
+    pub effort: u8,
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 /// A logged session to keep as a new preset, and the preset's name.

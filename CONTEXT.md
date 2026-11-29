@@ -45,3 +45,11 @@ _Avoid_: segment, step, phase, lap (that is a Garmin record), interval (repeats 
 **Preset**:
 A named session body with no date, kept to start new sessions from. Logging a session from a preset copies the body; changing the preset later leaves logged sessions alone.
 _Avoid_: template, routine, workout, plan, favourite
+
+**Effort**:
+How hard a whole session felt, 1–10, set by the owner after the session. Easy is 1–4, moderate 5–6, hard 7–10. It sits beside the body, not in it, so a preset has none.
+_Avoid_: RPE (fine in conversation; the code says effort), intensity, feel
+
+**Load**:
+Effort × minutes of a session. Computed, never stored. A session with no effort, or no time (strength), has no load.
+_Avoid_: TSS, training load (that is a Garmin number we don't have), stress

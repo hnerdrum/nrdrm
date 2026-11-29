@@ -284,6 +284,7 @@ mod tests {
                 "log_run",
                 "log_ski",
                 "log_strength",
+                "rate_session",
                 "save_session_as_preset",
                 "update_preset",
                 "update_session",
@@ -919,6 +920,91 @@ mod tests {
 
         forget(&db, Uuid::parse_str(&id).unwrap()).await;
         forget(&db, Uuid::parse_str(&strength_id).unwrap()).await;
+    }
+
+    #[tokio::test]
+    async fn a_session_keeps_its_effort_load_and_note() {
+        let state = test_state();
+        let db = state.db.clone();
+        let app = init_router(state);
+        let on_date = "2413-01-07";
+
+        let logged = tool(
+            &app,
+            50,
+            "log_ski",
+            json!({ "on_date": on_date, "distance_km": 30, "minutes": 120, "effort": 4, "note": " easy, good glide " }),
+        )
+        .await;
+        let ski = &logged["result"]["structuredContent"];
+        assert_eq!(ski["effort"], 4);
+        assert_eq!(ski["load"], 480);
+        assert_eq!(ski["note"], "easy, good glide");
+        assert_eq!(
+            ski["text"],
+            "Ski on 2413-01-07, 30 km in 120 min, 4:00 /km. Effort 4, load 480. Note: \"easy, good glide\""
+        );
+        let id = ski["id"].as_str().unwrap().to_string();
+
+        let rated = tool(&app, 51, "rate_session", json!({ "id": id, "effort": 7 })).await;
+        let rated = &rated["result"]["structuredContent"];
+        assert_eq!(rated["effort"], 7);
+        assert_eq!(rated["load"], 840);
+        assert_eq!(rated["note"], "easy, good glide");
+        assert_eq!(rated["kilometres"], 30.0);
+
+        let updated = tool(
+            &app,
+            52,
+            "update_session",
+            json!({ "id": id, "minutes": 110, "note": "" }),
+        )
+        .await;
+        let updated = &updated["result"]["structuredContent"];
+        assert_eq!(updated["effort"], 7);
+        assert_eq!(updated["load"], 770);
+        assert!(updated.get("note").is_none(), "{updated}");
+
+        assert_eq!(
+            tool_error(&app, 53, "rate_session", json!({ "id": id, "effort": 11 })).await,
+            "Effort is a whole number from 1 to 10"
+        );
+        assert_eq!(
+            tool_error(
+                &app,
+                54,
+                "log_run",
+                json!({ "on_date": on_date, "distance_km": 5, "minutes": 25, "note": "x".repeat(501) })
+            )
+            .await,
+            "A note can't be over 500 characters"
+        );
+
+        let strength = tool(
+            &app,
+            55,
+            "log_strength",
+            json!({
+                "on_date": on_date,
+                "effort": 6,
+                "blocks": [{ "kind": "exercise", "name": "squat", "sets": [{ "reps": 5 }] }]
+            }),
+        )
+        .await;
+        let strength = &strength["result"]["structuredContent"];
+        assert_eq!(strength["effort"], 6);
+        assert!(strength.get("load").is_none(), "{strength}");
+        assert_eq!(
+            strength["text"],
+            "Strength on 2413-01-07: squat 5. Effort 6."
+        );
+
+        forget(&db, Uuid::parse_str(&id).unwrap()).await;
+        forget(
+            &db,
+            Uuid::parse_str(strength["id"].as_str().unwrap()).unwrap(),
+        )
+        .await;
     }
 
     async fn soft_deleted(pool: &deadpool_diesel::postgres::Pool, id: Uuid) -> bool {
