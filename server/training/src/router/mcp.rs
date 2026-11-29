@@ -274,11 +274,14 @@ mod tests {
         assert_eq!(
             names,
             [
+                "add_journal_entry",
                 "create_preset",
                 "delete_preset",
                 "delete_session",
                 "get_goal",
+                "get_profile",
                 "latest_session",
+                "list_journal",
                 "list_presets",
                 "log_preset",
                 "log_ride",
@@ -286,8 +289,10 @@ mod tests {
                 "log_ski",
                 "log_strength",
                 "rate_session",
+                "resolve_journal_entry",
                 "save_session_as_preset",
                 "set_goal",
+                "set_profile",
                 "update_preset",
                 "update_session",
                 "week",
@@ -1071,6 +1076,92 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::NO_CONTENT);
+    }
+
+    #[tokio::test]
+    async fn the_coach_keeps_a_profile_and_a_journal() {
+        let _held = crate::router::main::PROFILE_LOCK.lock().await;
+        let app = app();
+        let before = tool(&app, 70, "get_profile", json!({})).await;
+        let before = before["result"]["structuredContent"]["text"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let saved = tool(
+            &app,
+            71,
+            "set_profile",
+            json!({ "text": " Classic only. Calf flares past 80 km a week. " }),
+        )
+        .await;
+        assert_eq!(
+            saved["result"]["structuredContent"]["text"],
+            "Classic only. Calf flares past 80 km a week."
+        );
+        let read = tool(&app, 72, "get_profile", json!({})).await;
+        assert_eq!(
+            read["result"]["structuredContent"]["text"],
+            "Classic only. Calf flares past 80 km a week."
+        );
+
+        let marker = Uuid::new_v4().simple().to_string();
+        let added = tool(
+            &app,
+            73,
+            "add_journal_entry",
+            json!({ "kind": "decision", "text": format!("Cut volume 20% {marker}"), "review_on": "2026-11-08" }),
+        )
+        .await;
+        let added = &added["result"]["structuredContent"];
+        assert_eq!(added["author"], "coach");
+        assert_eq!(added["written_on"], "2026-11-08");
+        assert_eq!(added["due"], true);
+        let id = added["id"].as_str().unwrap().to_string();
+
+        let listed = tool(&app, 74, "list_journal", json!({})).await;
+        let text = listed["result"]["structuredContent"]["text"]
+            .as_str()
+            .unwrap();
+        assert!(
+            text.contains(&format!(
+                "[2026-11-08, decision, by coach, review 2026-11-08, DUE] Cut volume 20% {marker}"
+            )),
+            "{text}"
+        );
+
+        let resolved = tool(&app, 75, "resolve_journal_entry", json!({ "id": id })).await;
+        let resolved = &resolved["result"]["structuredContent"];
+        assert_eq!(resolved["resolved"], true);
+        assert_eq!(resolved["due"], false);
+
+        assert_eq!(
+            tool_error(
+                &app,
+                76,
+                "add_journal_entry",
+                json!({ "kind": "question", "text": "  " })
+            )
+            .await,
+            "Write the entry"
+        );
+
+        let (status, _, _) = send(
+            &app,
+            "DELETE",
+            &format!("/api/journal/{id}"),
+            None,
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let restore = if before == "The profile is empty." {
+            String::new()
+        } else {
+            before
+        };
+        tool(&app, 77, "set_profile", json!({ "text": restore })).await;
     }
 
     async fn soft_deleted(pool: &deadpool_diesel::postgres::Pool, id: Uuid) -> bool {

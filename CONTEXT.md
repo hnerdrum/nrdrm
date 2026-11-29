@@ -57,3 +57,11 @@ _Avoid_: TSS, training load (that is a Garmin number we don't have), stress
 **Goal**:
 An event the owner trains for: a name, a date, a sport (run, ride or ski), a distance and a target time, with a note on where the target came from. "The goal" is the one with the nearest event on or after today.
 _Avoid_: target (that is the time inside a goal), race, objective
+
+**Athlete profile**:
+One text the owner and the coach keep about the owner: injuries, available days, equipment, technique, what has worked. Durable facts only; dated decisions go in the journal.
+_Avoid_: bio, settings, memory
+
+**Journal entry**:
+A dated observation, decision or question, written by the owner or the coach. It may have a date to look at it again (it is due from then), and it is resolved when it no longer applies. The profile and the journal are the coach's memory between reviews.
+_Avoid_: note (that is on a session), log (that is the sessions), memory

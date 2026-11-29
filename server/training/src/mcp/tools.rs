@@ -1,5 +1,6 @@
 //! The tools an agent calls on the training log: nine for sessions and six
-//! for presets here, and two for the goal in `goals.rs`.
+//! for presets here, two for the goal in `goals.rs`, and five for the
+//! coach's memory in `journal.rs`.
 
 use std::sync::Arc;
 
@@ -42,7 +43,7 @@ impl TrainingTools {
         Self {
             db,
             clock,
-            tool_router: Self::tool_router() + Self::goal_router(),
+            tool_router: Self::tool_router() + Self::goal_router() + Self::journal_router(),
         }
     }
 

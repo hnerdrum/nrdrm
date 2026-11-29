@@ -25,6 +25,7 @@ pub fn init_router(state: AppState) -> Router {
     super::sessions::routes()
         .merge(super::presets::routes())
         .merge(super::goals::routes())
+        .merge(super::journal::routes())
         .merge(super::sync::routes())
         .merge(super::mcp::routes(&state))
         .route("/api/health", get(health))
@@ -55,6 +56,10 @@ pub(crate) fn test_state() -> AppState {
         )),
     }
 }
+
+/// Held by tests that write the one athlete profile, so they don't race.
+#[cfg(test)]
+pub(crate) static PROFILE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[cfg(test)]
 struct EmptyActivities;

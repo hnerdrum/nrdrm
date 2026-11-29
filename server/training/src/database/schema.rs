@@ -4,6 +4,22 @@ pub mod sql_types {
     #[derive(diesel::query_builder::QueryId, diesel::sql_types::SqlType)]
     #[diesel(postgres_type(name = "activity_provider"))]
     pub struct ActivityProvider;
+
+    #[derive(diesel::query_builder::QueryId, diesel::sql_types::SqlType)]
+    #[diesel(postgres_type(name = "journal_author"))]
+    pub struct JournalAuthor;
+
+    #[derive(diesel::query_builder::QueryId, diesel::sql_types::SqlType)]
+    #[diesel(postgres_type(name = "journal_kind"))]
+    pub struct JournalKind;
+}
+
+diesel::table! {
+    training_athlete_profile (id) {
+        id -> Int2,
+        text -> Text,
+        updated_at -> Timestamptz,
+    }
 }
 
 diesel::table! {
@@ -17,6 +33,23 @@ diesel::table! {
         note -> Nullable<Text>,
         created_at -> Timestamptz,
         updated_at -> Timestamptz,
+    }
+}
+
+diesel::table! {
+    use diesel::sql_types::*;
+    use super::sql_types::JournalAuthor;
+    use super::sql_types::JournalKind;
+
+    training_journal_entry (id) {
+        id -> Uuid,
+        written_on -> Date,
+        author -> JournalAuthor,
+        kind -> JournalKind,
+        text -> Text,
+        review_on -> Nullable<Date>,
+        resolved_at -> Nullable<Timestamptz>,
+        created_at -> Timestamptz,
     }
 }
 
@@ -55,7 +88,9 @@ diesel::table! {
 diesel::joinable!(training_session_source -> training_session (session_id));
 
 diesel::allow_tables_to_appear_in_same_query!(
+    training_athlete_profile,
     training_goal,
+    training_journal_entry,
     training_preset,
     training_session,
     training_session_source,
